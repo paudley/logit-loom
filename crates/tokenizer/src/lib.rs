@@ -32,7 +32,7 @@ pub use oracle::{TokenizationOracleCase, TokenizationOracleReceipt, qualify_toke
 pub use pool::{
     DedicatedPool, MAX_POOL_QUEUE, MAX_POOL_WORKERS, PoolConfig, PoolError, PoolJob, PoolReceipt,
 };
-pub use qwen::{QwenPretokenizer, QwenRankedBpe, QwenTokenizerConfig};
+pub use qwen::{QwenDocumentKind, QwenPretokenizer, QwenRankedBpe, QwenTokenizerConfig};
 pub use sink::{
     CountingSink, SinkFlow, TokenIdSliceSink, TokenOutputSink, VecTokenSink, tokenize_via_scratch,
     validate_sink_policy,

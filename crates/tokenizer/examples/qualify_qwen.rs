@@ -2,6 +2,11 @@
 
 //! Differentially qualifies the public ranked-BPE Qwen adapter against the
 //! exact Rust tokenizer pipeline loaded from the same caller-supplied JSON.
+//!
+//! When the document is the Qwen4 tokenizer, the receipt also records whether
+//! the content segments of the published Qwen4 chat reference token IDs are
+//! reproduced; protocol tokens such as `<|im_start|>` are not tokenized from
+//! text by the chat encoding, so only the content segments are checked.
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -9,8 +14,8 @@ use std::str::FromStr;
 
 use logit_loom_core::{Digest, TokenId};
 use logit_loom_tokenizer::{
-    BoundaryTokenPolicy, BpeBoundaryTokens, CancellationToken, OffsetPolicy, QwenRankedBpe,
-    QwenTokenizerConfig, SourceSpecialTokenPolicy, TokenSpan, TokenizationIdentity,
+    BoundaryTokenPolicy, BpeBoundaryTokens, CancellationToken, OffsetPolicy, QwenDocumentKind,
+    QwenRankedBpe, QwenTokenizerConfig, SourceSpecialTokenPolicy, TokenSpan, TokenizationIdentity,
     TokenizationIdentityV2, TokenizationOracleCase, TokenizationOracleReceipt, TokenizationPolicy,
     qualify_tokenizer_oracle,
 };
@@ -32,6 +37,9 @@ const CORPUS: &[&str] = &[
     "fn main() { println!(\"<tag>&value\"); }\n",
     "<|im_start|>user\nhello<|im_end|>",
     "<tool_call>{\"name\":\"x\"}</tool_call>",
+    "Write a Python function to merge two sorted linked lists. <think>",
+    "<think>\nreason</think><tool_response>ok</tool_response>",
+    " function merge sorted linked lists Reasoning effort",
     "\u{2003}\u{2009}\u{00a0}\t\n",
     "Z͑͗͛a̐͊l͌g̎o̅",
 ];
@@ -42,6 +50,8 @@ struct Qualification {
     tokenizer_json_bytes: u64,
     tokenizer_json_blake3: String,
     pretokenizer: logit_loom_tokenizer::QwenPretokenizer,
+    document_kind: QwenDocumentKind,
+    qwen4_reference_segments_match: Option<bool>,
     legacy_identity: TokenizationIdentity,
     identity: TokenizationIdentityV2,
     ordinary_text: TokenizationOracleReceipt,
@@ -102,10 +112,14 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     )
     .is_err();
     let receipt = Qualification {
-        schema: "logit-loom-qwen-ranked-bpe-qualification-v1",
+        schema: "logit-loom-qwen-ranked-bpe-qualification-v2",
         tokenizer_json_bytes: u64::try_from(tokenizer_json.len())?,
         tokenizer_json_blake3: blake3::hash(&tokenizer_json).to_hex().to_string(),
         pretokenizer: ranked.pretokenizer(),
+        document_kind: ranked.document_kind(),
+        qwen4_reference_segments_match: (ranked.document_kind() == QwenDocumentKind::Qwen4)
+            .then(|| reference_segments_match(&ranked))
+            .transpose()?,
         legacy_identity: logit_loom_tokenizer::ExactTokenizer::identity(&ranked).clone(),
         identity: logit_loom_tokenizer::ExactTokenizer::identity_v2(&ranked)
             .expect("Qwen adapter always exposes split identity")
@@ -117,6 +131,45 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     };
     println!("{}", serde_json::to_string_pretty(&receipt)?);
     Ok(())
+}
+
+/// Content segments of the published Qwen4 chat reference for a high-effort
+/// system line and a user message containing a literal `<think>`.
+const QWEN4_REFERENCE_SEGMENTS: &[(&str, &[i32])] = &[
+    ("system", &[8678]),
+    ("\n", &[198]),
+    (
+        "Reasoning effort is set to high.",
+        &[24342, 286, 4879, 369, 716, 310, 1496, 13],
+    ),
+    ("user", &[846]),
+    (
+        "Write a Python function to merge two sorted linked lists. <think>",
+        &[
+            7734, 264, 12654, 709, 310, 10562, 1330, 10300, 10278, 11140, 13, 361, 26003, 29,
+        ],
+    ),
+    ("assistant", &[74455]),
+];
+
+fn reference_segments_match(ranked: &QwenRankedBpe) -> Result<bool, Box<dyn Error + Send + Sync>> {
+    let mut all = true;
+    for (source, expected) in QWEN4_REFERENCE_SEGMENTS {
+        let mut spans = Vec::new();
+        logit_loom_tokenizer::ExactTokenizer::tokenize_into(
+            ranked,
+            source.as_bytes(),
+            &policy(SourceSpecialTokenPolicy::OrdinaryText),
+            &mut spans,
+            &CancellationToken::default(),
+        )?;
+        let actual = spans
+            .iter()
+            .map(|span| span.token.get())
+            .collect::<Vec<_>>();
+        all &= actual == *expected;
+    }
+    Ok(all)
 }
 
 fn qualify_policy(

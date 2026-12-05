@@ -29,6 +29,7 @@ const QWEN35_PATTERN: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\
 const TOKENIZERS_REVISION: &str = "tokenizers-0.23.1";
 const UNICODE_REVISION: &str = "unicode-normalization-alignments-0.1.12";
 const ADAPTER_REVISION: &str = "qwen-ranked-bpe-v1";
+const ADAPTER_REVISION_V2: &str = "qwen-ranked-bpe-v2";
 
 /// Exact Qwen regex/pretokenizer family accepted by the adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +39,46 @@ pub enum QwenPretokenizer {
     Qwen2,
     /// Qwen3.5 tokenizer whose letter runs also admit combining marks.
     Qwen35,
+}
+
+/// Exact tokenizer document option set accepted by the adapter.
+///
+/// Each variant fixes the regex family, the normalizer, and the BPE
+/// `ignore_merges` option together; every other combination is rejected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum QwenDocumentKind {
+    /// Qwen2/Qwen3 document: NFC normalizer, Qwen2 regex, merges always run.
+    Qwen2,
+    /// Qwen3.5 document: NFC normalizer, Qwen3.5 regex, merges always run.
+    Qwen35,
+    /// Qwen4 document: no normalizer, Qwen3.5 regex, and `ignore_merges`, so
+    /// a pre-token that is itself a vocabulary entry is emitted unmerged.
+    Qwen4,
+}
+
+impl QwenDocumentKind {
+    /// Returns the regex family of this document kind.
+    #[must_use]
+    pub const fn pretokenizer(self) -> QwenPretokenizer {
+        match self {
+            Self::Qwen2 => QwenPretokenizer::Qwen2,
+            Self::Qwen35 | Self::Qwen4 => QwenPretokenizer::Qwen35,
+        }
+    }
+
+    /// Returns whether a whole pre-token found in the vocabulary is emitted
+    /// directly instead of being merged.
+    #[must_use]
+    pub const fn ignore_merges(self) -> bool {
+        matches!(self, Self::Qwen4)
+    }
+
+    /// Returns whether the document applies NFC normalization.
+    #[must_use]
+    pub const fn normalizes_nfc(self) -> bool {
+        !matches!(self, Self::Qwen4)
+    }
 }
 
 /// Caller-owned immutable bindings not encoded by tokenizer JSON.
@@ -55,7 +96,7 @@ pub struct QwenTokenizerConfig {
 pub struct QwenRankedBpe {
     identity: TokenizationIdentity,
     identity_v2: TokenizationIdentityV2,
-    pretokenizer: QwenPretokenizer,
+    kind: QwenDocumentKind,
     pipeline: Tokenizer,
     ordinary_added: AddedVocabulary,
     vocabulary: HashMap<String, TokenId>,
@@ -67,10 +108,12 @@ impl QwenRankedBpe {
     /// Parses one complete tokenizer JSON artifact and builds its canonical
     /// ranked merge table.
     ///
-    /// Only the exact Qwen2 and Qwen3.5 NFC + regex + byte-level BPE pipeline
-    /// shapes are accepted. Truncation, padding, dropout, unknown-token
-    /// substitution, byte fallback, ignored merges, and non-Qwen pipeline
-    /// stages fail closed.
+    /// Only the exact [`QwenDocumentKind`] option sets are accepted: the Qwen2
+    /// and Qwen3.5 NFC + regex + byte-level BPE pipelines, and the Qwen4
+    /// pipeline without a normalizer and with `ignore_merges`. Truncation,
+    /// padding, dropout, unknown-token substitution, byte fallback, any other
+    /// `ignore_merges` or normalizer combination, and non-Qwen pipeline stages
+    /// fail closed.
     ///
     /// # Errors
     ///
@@ -88,7 +131,7 @@ impl QwenRankedBpe {
         }
         let document: Value = serde_json::from_slice(tokenizer_json)
             .map_err(|error| TokenizationError::Invalid(format!("tokenizer JSON: {error}")))?;
-        let pretokenizer = validate_qwen_document(&document)?;
+        let kind = validate_qwen_document(&document)?;
         let pipeline = Tokenizer::from_bytes(tokenizer_json)
             .map_err(|error| TokenizationError::Operator(error.to_string()))?;
         if pipeline.get_encode_special_tokens() {
@@ -121,11 +164,7 @@ impl QwenRankedBpe {
             document.get("added_tokens"),
         )?;
         let special_tokens = special_token_identity(&document)?;
-        let unicode = Digest::of_serializable(
-            "qwen-tokenizer-unicode-contract-v1",
-            &(TOKENIZERS_REVISION, UNICODE_REVISION, pretokenizer),
-        )
-        .map_err(|error| TokenizationError::Identity(error.to_string()))?;
+        let (unicode, implementation) = contract_identities(kind, &kernel)?;
         let policy_schema = Digest::of_serializable(
             "qwen-tokenizer-policy-schema-v1",
             &(
@@ -133,17 +172,6 @@ impl QwenRankedBpe {
                 BoundaryTokenPolicy::None,
                 SourceSpecialTokenPolicy::OrdinaryText,
                 OffsetPolicy::Include,
-            ),
-        )
-        .map_err(|error| TokenizationError::Identity(error.to_string()))?;
-        let implementation = Digest::of_serializable(
-            "qwen-ranked-bpe-implementation-v1",
-            &(
-                ADAPTER_REVISION,
-                TOKENIZERS_REVISION,
-                UNICODE_REVISION,
-                pretokenizer,
-                kernel.implementation(),
             ),
         )
         .map_err(|error| TokenizationError::Identity(error.to_string()))?;
@@ -166,7 +194,7 @@ impl QwenRankedBpe {
         Ok(Self {
             identity,
             identity_v2,
-            pretokenizer,
+            kind,
             pipeline,
             ordinary_added,
             vocabulary: vocabulary.into_iter().collect(),
@@ -178,7 +206,13 @@ impl QwenRankedBpe {
     /// Returns the exact accepted Qwen pretokenizer family.
     #[must_use]
     pub const fn pretokenizer(&self) -> QwenPretokenizer {
-        self.pretokenizer
+        self.kind.pretokenizer()
+    }
+
+    /// Returns the exact tokenizer document kind the adapter was built from.
+    #[must_use]
+    pub const fn document_kind(&self) -> QwenDocumentKind {
+        self.kind
     }
 
     fn encoding(
@@ -209,6 +243,21 @@ impl QwenRankedBpe {
                 .lock()
                 .map_err(|_| -> tokenizers::Error { "Qwen BPE scratch poisoned".into() })?;
             let (bpe, initial, merged) = &mut *scratch;
+            if self.kind.ignore_merges()
+                && let Some(&token) = self.vocabulary.get(normalized.get())
+            {
+                // `ignore_merges`: a pre-token that is a vocabulary entry is
+                // emitted whole, exactly as the Hugging Face BPE model does.
+                let id = u32::try_from(token.get())
+                    .map_err(|_| -> tokenizers::Error { "negative Qwen token ID".into() })?;
+                let value = self
+                    .pipeline
+                    .id_to_token(id)
+                    .ok_or_else(|| -> tokenizers::Error {
+                        format!("Qwen token ID {id} is absent").into()
+                    })?;
+                return Ok(vec![Token::new(id, value, (0, normalized.get().len()))]);
+            }
             initial.clear();
             for (start, character) in normalized.get().char_indices() {
                 let end = start + character.len_utf8();
@@ -409,7 +458,60 @@ fn policy_span(token: TokenId, start: u32, end: u32, offsets: OffsetPolicy) -> T
     }
 }
 
-fn validate_qwen_document(document: &Value) -> Result<QwenPretokenizer, TokenizationError> {
+/// Returns the Unicode-contract and implementation digests.
+///
+/// Qwen2 and Qwen3.5 keep their original digest domains and shapes so existing
+/// identities are unchanged; Qwen4 binds its document kind in new versioned
+/// domains.
+fn contract_identities(
+    kind: QwenDocumentKind,
+    kernel: &RankedBpe,
+) -> Result<(Digest, Digest), TokenizationError> {
+    let identity_error =
+        |error: logit_loom_core::CoreError| TokenizationError::Identity(error.to_string());
+    let pretokenizer = kind.pretokenizer();
+    let (unicode, implementation) = if kind == QwenDocumentKind::Qwen4 {
+        (
+            Digest::of_serializable(
+                "qwen-tokenizer-unicode-contract-v2",
+                &(TOKENIZERS_REVISION, UNICODE_REVISION, kind),
+            ),
+            Digest::of_serializable(
+                "qwen-ranked-bpe-implementation-v2",
+                &(
+                    ADAPTER_REVISION_V2,
+                    TOKENIZERS_REVISION,
+                    UNICODE_REVISION,
+                    kind,
+                    kernel.implementation(),
+                ),
+            ),
+        )
+    } else {
+        (
+            Digest::of_serializable(
+                "qwen-tokenizer-unicode-contract-v1",
+                &(TOKENIZERS_REVISION, UNICODE_REVISION, pretokenizer),
+            ),
+            Digest::of_serializable(
+                "qwen-ranked-bpe-implementation-v1",
+                &(
+                    ADAPTER_REVISION,
+                    TOKENIZERS_REVISION,
+                    UNICODE_REVISION,
+                    pretokenizer,
+                    kernel.implementation(),
+                ),
+            ),
+        )
+    };
+    Ok((
+        unicode.map_err(identity_error)?,
+        implementation.map_err(identity_error)?,
+    ))
+}
+
+fn validate_qwen_document(document: &Value) -> Result<QwenDocumentKind, TokenizationError> {
     if document.get("version").and_then(Value::as_str) != Some("1.0")
         || document
             .get("truncation")
@@ -434,7 +536,6 @@ fn validate_qwen_document(document: &Value) -> Result<QwenPretokenizer, Tokeniza
         ("end_of_word_suffix", Value::String(String::new())),
         ("fuse_unk", Value::Bool(false)),
         ("byte_fallback", Value::Bool(false)),
-        ("ignore_merges", Value::Bool(false)),
     ];
     if expected_model
         .iter()
@@ -444,19 +545,50 @@ fn validate_qwen_document(document: &Value) -> Result<QwenPretokenizer, Tokeniza
             "Qwen BPE model options are unsupported".to_owned(),
         ));
     }
-    if document.get("normalizer") != Some(&serde_json::json!({"type": "NFC"}))
-        || document.get("decoder")
-            != Some(&serde_json::json!({
-                "type": "ByteLevel",
-                "add_prefix_space": false,
-                "trim_offsets": false,
-                "use_regex": false
-            }))
+    let ignore_merges = match model.get("ignore_merges") {
+        Some(Value::Bool(value)) => *value,
+        _ => {
+            return Err(TokenizationError::Invalid(
+                "Qwen BPE model options are unsupported".to_owned(),
+            ));
+        }
+    };
+    let nfc = match document.get("normalizer") {
+        Some(value) if *value == serde_json::json!({"type": "NFC"}) => true,
+        Some(Value::Null) => false,
+        _ => {
+            return Err(TokenizationError::Invalid(
+                "Qwen normalizer is neither NFC nor absent".to_owned(),
+            ));
+        }
+    };
+    if document.get("decoder")
+        != Some(&serde_json::json!({
+            "type": "ByteLevel",
+            "add_prefix_space": false,
+            "trim_offsets": false,
+            "use_regex": false
+        }))
     {
         return Err(TokenizationError::Invalid(
-            "Qwen NFC normalizer or byte-level decoder differs".to_owned(),
+            "Qwen byte-level decoder differs".to_owned(),
         ));
     }
+    let regex = split_regex(document)?;
+    match regex {
+        Some(QWEN2_PATTERN) if nfc && !ignore_merges => Ok(QwenDocumentKind::Qwen2),
+        Some(QWEN35_PATTERN) if nfc && !ignore_merges => Ok(QwenDocumentKind::Qwen35),
+        Some(QWEN35_PATTERN) if !nfc && ignore_merges => Ok(QwenDocumentKind::Qwen4),
+        Some(QWEN2_PATTERN | QWEN35_PATTERN) => Err(TokenizationError::Invalid(
+            "Qwen regex, normalizer, and ignore_merges form an unsupported combination".to_owned(),
+        )),
+        _ => Err(TokenizationError::Invalid(
+            "Qwen pretokenizer regex is unsupported".to_owned(),
+        )),
+    }
+}
+
+fn split_regex(document: &Value) -> Result<Option<&str>, TokenizationError> {
     let pretokenizers = document
         .pointer("/pre_tokenizer/pretokenizers")
         .and_then(Value::as_array)
@@ -483,16 +615,9 @@ fn validate_qwen_document(document: &Value) -> Result<QwenPretokenizer, Tokeniza
             "Qwen split + byte-level pretokenizer differs".to_owned(),
         ));
     }
-    match pretokenizers[0]
+    Ok(pretokenizers[0]
         .pointer("/pattern/Regex")
-        .and_then(Value::as_str)
-    {
-        Some(QWEN2_PATTERN) => Ok(QwenPretokenizer::Qwen2),
-        Some(QWEN35_PATTERN) => Ok(QwenPretokenizer::Qwen35),
-        _ => Err(TokenizationError::Invalid(
-            "Qwen pretokenizer regex is unsupported".to_owned(),
-        )),
-    }
+        .and_then(Value::as_str))
 }
 
 fn validate_boundaries(
@@ -643,6 +768,10 @@ mod tests {
     use super::*;
 
     fn fixture() -> (Vec<u8>, u32) {
+        fixture_with(QWEN2_PATTERN, true, false)
+    }
+
+    fn fixture_with(pattern: &str, nfc: bool, ignore_merges: bool) -> (Vec<u8>, u32) {
         let mut alphabet = ByteLevel::alphabet().into_iter().collect::<Vec<_>>();
         alphabet.sort_unstable();
         let mut vocabulary = alphabet
@@ -657,22 +786,23 @@ mod tests {
             .collect::<Vocab>();
         let merged = u32::try_from(vocabulary.len()).unwrap();
         vocabulary.insert("ab".to_owned(), merged);
+        // A vocabulary entry that no merge sequence produces.
+        vocabulary.insert("abb".to_owned(), merged + 1);
         let bpe = BPE::builder()
             .vocab_and_merges(vocabulary, vec![("a".to_owned(), "b".to_owned())])
             .continuing_subword_prefix(String::new())
             .end_of_word_suffix(String::new())
+            .ignore_merges(ignore_merges)
             .build()
             .unwrap();
         let mut tokenizer = Tokenizer::new(bpe);
         tokenizer
-            .with_normalizer(Some(NFC))
+            .with_normalizer(nfc.then_some(NFC))
             .unwrap()
             .with_pre_tokenizer(Some(Sequence::new(vec![
                 PreTokenizerWrapper::Split(
                     Split::new(
-                        tokenizers::pre_tokenizers::split::SplitPattern::Regex(
-                            QWEN2_PATTERN.to_owned(),
-                        ),
+                        tokenizers::pre_tokenizers::split::SplitPattern::Regex(pattern.to_owned()),
                         SplitDelimiterBehavior::Isolated,
                         false,
                     )
@@ -758,6 +888,88 @@ mod tests {
                     .unwrap();
                 assert_eq!(actual, reference(&bytes, source, specials));
             }
+        }
+    }
+
+    fn build(bytes: &[u8]) -> Result<QwenRankedBpe, TokenizationError> {
+        QwenRankedBpe::from_tokenizer_json(
+            QwenTokenizerConfig {
+                model: Digest::of_bytes("model", b"fixture"),
+                boundaries: BpeBoundaryTokens::default(),
+            },
+            bytes,
+        )
+    }
+
+    /// A pre-token that is itself a vocabulary entry is emitted whole when
+    /// the document sets `ignore_merges`, and merged otherwise, exactly as
+    /// the reference pipeline does; the Qwen4 option set skips NFC.
+    #[test]
+    fn qwen4_ignore_merges_emits_whole_vocabulary_pretokens_like_reference() {
+        let (bytes, _) = fixture_with(QWEN35_PATTERN, false, true);
+        let adapter = build(&bytes).unwrap();
+        assert_eq!(adapter.document_kind(), QwenDocumentKind::Qwen4);
+        let whole = adapter.vocabulary["abb"];
+        for source in ["abb", "ab abb!", "cafe\u{301} abb", "abbb"] {
+            let mut actual = Vec::new();
+            adapter
+                .tokenize_into(
+                    source.as_bytes(),
+                    &policy(
+                        BoundaryTokenPolicy::None,
+                        SourceSpecialTokenPolicy::OrdinaryText,
+                        OffsetPolicy::Include,
+                        None,
+                    ),
+                    &mut actual,
+                    &CancellationToken::default(),
+                )
+                .unwrap();
+            assert_eq!(
+                actual,
+                reference(&bytes, source, SourceSpecialTokenPolicy::OrdinaryText)
+            );
+            if source == "abb" {
+                assert_eq!(actual.len(), 1);
+                assert_eq!(actual[0].token, whole);
+            }
+        }
+        let (merged, _) = fixture_with(QWEN35_PATTERN, true, false);
+        let merging = build(&merged).unwrap();
+        assert_eq!(merging.document_kind(), QwenDocumentKind::Qwen35);
+        let mut tokens = Vec::new();
+        merging
+            .tokenize_into(
+                b"abb",
+                &policy(
+                    BoundaryTokenPolicy::None,
+                    SourceSpecialTokenPolicy::OrdinaryText,
+                    OffsetPolicy::Include,
+                    None,
+                ),
+                &mut tokens,
+                &CancellationToken::default(),
+            )
+            .unwrap();
+        assert_eq!(tokens.len(), 2);
+        assert_ne!(
+            merging.identity_v2().unwrap().implementation,
+            adapter.identity_v2().unwrap().implementation
+        );
+    }
+
+    /// Only the Qwen2, Qwen3.5 and Qwen4 option sets are accepted; mixing a
+    /// normalizer, regex family, and `ignore_merges` differently fails closed.
+    #[test]
+    fn qwen_adapter_rejects_unlisted_option_combinations() {
+        for (pattern, nfc, ignore_merges) in [
+            (QWEN35_PATTERN, true, true),
+            (QWEN35_PATTERN, false, false),
+            (QWEN2_PATTERN, false, true),
+            (QWEN2_PATTERN, false, false),
+        ] {
+            let (bytes, _) = fixture_with(pattern, nfc, ignore_merges);
+            assert!(build(&bytes).is_err(), "{pattern} {nfc} {ignore_merges}");
         }
     }
 
