@@ -99,10 +99,10 @@ measurements remain separate. Create-new component transforms use
 `projected-component-manifest-v1`. Derived output bytes never inherit the
 source artifact identity.
 
-`logit-loom-llamacpp` pins the registry-published public `llama-cpp-4` 0.5.0
-release. Its crates.io package records upstream source revision
-`f1c5dd05906a11aee5c2eaf1265851bf29752d67` and carries literal llama.cpp
-revision `221f0f6356efe2260023208365705ec5d5a7c8f5` (`b10235`). The binding adds
+`logit-loom-llamacpp` pins `llama-cpp-4` and `llama-cpp-sys-4` to registry
+release `0.7.0`. Both packages record binding revision
+`49d8c466cd9674601e5a0467747cd152402de595`. Its llama.cpp submodule points to
+`22397c31a00e78f55ae556c41fc78b717c5911bd` (`b10881`). The binding provides
 bounded tensor transactions, native decode-lifecycle hooks, lifetime-bound MTP
 and EAGLE-3 sessions, versioned exact implementation state,
 allocation-reusing tokenization and raw-piece sinks, and a count-only tokenizer
@@ -125,13 +125,32 @@ complete workspace, inspect changed native semantics, and update this document
 and `CHANGELOG.md`. Renew the opt-in model fixtures before claiming live-model
 compatibility for a changed native revision.
 
-The readable runtime compatibility label includes the exact binding version,
-binding source revision, literal llama.cpp revision, Rust target, and selected
-native feature set.
-`llamacpp-binding-identity-v2` binds that label, and
-`llamacpp-session-compatibility-v3` additionally binds exact context, batch,
-micro-batch, thread, context-type, and recurrent-slot allocation. These
-domains supersede the pre-revision identities rather than reinterpreting them.
+The readable runtime compatibility label includes the binding version and
+revision, upstream llama.cpp revision, binding source identity, adapter version,
+target and enabled adapter features. The registry release predates build
+metadata. Its `registry-pins:` label records the declared SHA-256 checksums
+of both packages from `Cargo.lock`:
+
+- `llama-cpp-4` — `1e96540d25df04a9ca6c6eeb01e8dea0cf7616ead1cae4853c37b7175dcba620`
+- `llama-cpp-sys-4` — `214c3edb9ae21c244a7cad2caf8e33a98a68d1f82a070542bf482915bda17834`
+
+This label applies only to the exact unmodified registry packages. Cargo's
+build-script environment cannot distinguish these packages from replacements
+that omit metadata. A consumer using the registry contract must resolve and
+verify those two package checksums.
+
+A consumer replacing either binding must use a paired build that publishes
+its source identity through the sys crate's `links = "llama"` Cargo
+build-script metadata. Set `binding_revision` and
+`upstream_revision` to full lowercase Git commit IDs. Set `source_identity`
+to `blake3:` followed by the lowercase digest of the linked safe and raw Rust
+bindings, native sources, shims, active patches and build definitions. Partial
+or malformed metadata fails the build.
+
+`llamacpp-binding-identity-v3` and `llamacpp-speculation-implementation-v2`
+bind this label. Architecture and tensor selector identities derive from the
+runtime identity. `llamacpp-session-compatibility-v3` also binds context,
+batch, micro-batch, thread, context type and recurrent slot allocation.
 
 ## Native build features
 
@@ -153,7 +172,7 @@ default. `logit-loom-runtime` forwards the same feature names to the adapter:
 | `prebuilt` | Binding-provided prebuilt artifacts |
 | `native-cpu` | Host-native CPU tuning |
 
-At the reviewed 0.5.0 release, the binding still cannot authenticate prebuilt
+At the pinned 0.7.0 release, the binding cannot authenticate prebuilt
 archives against its active native patch set. Selecting `prebuilt` therefore
 uses the verified source build with a warning, and an explicit unverifiable
 `LLAMA_PREBUILT_DIR` is rejected. This feature must not skip the source build

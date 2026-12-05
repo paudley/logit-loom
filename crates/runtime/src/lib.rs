@@ -23,8 +23,8 @@ pub use logit_loom::*;
 pub use logit_loom_llamacpp::{
     ActivationCaptureOutput, ActivationConfiguration, ActivationProgramOutput, ControlVector,
     DevicePolicy, GenerationOutput, LLAMA_CPP_BINDING_SOURCE_REVISION, LLAMA_CPP_BINDING_VERSION,
-    LLAMA_CPP_REVISION, LlamaCppTensorProfile, LoraAdapter, LoraApplication,
-    MAX_TOKENIZATION_BYTES, ModelOptions, PrefillOutput, SessionOptions,
+    LLAMA_CPP_REVISION, LLAMA_CPP_SOURCE_IDENTITY, LlamaCppTensorProfile, LoraAdapter,
+    LoraApplication, MAX_TOKENIZATION_BYTES, ModelOptions, PrefillOutput, SessionOptions,
     SpeculativeActivationOutput, SpeculativeActivations, SpeculativeCheckpointOutput,
     SpeculativeCheckpointRequest, SpeculativeContinuationRequest, SpeculativeGenerationOutput,
     SpeculativeRequest, SpeculativeSessionOptions, SpeculativeStateSnapshot, StateSnapshot,

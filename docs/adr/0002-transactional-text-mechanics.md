@@ -8,6 +8,9 @@
   `eugenehp/llama-cpp-rs@f1c5dd05906a11aee5c2eaf1265851bf29752d67`
 - Reviewed llama.cpp revision: `221f0f6356efe2260023208365705ec5d5a7c8f5`
   (`b10235`)
+- Current build identities bind both declared registry pins or the paired
+  binding provider's source and patch set. The pins and build metadata are in the
+  [compatibility policy](../compatibility.md).
 - Merged upstream review:
   [`eugenehp/llama-cpp-rs#301`](https://github.com/eugenehp/llama-cpp-rs/pull/301)
 - Delivery order: before ADR 0003

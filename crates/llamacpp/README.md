@@ -226,9 +226,10 @@ model. Logit Loom retains backend and model lifecycle ownership. Calls made
 through those handles are outside Logit Loom's plan and receipt surface; a
 coordinator must give those calls their own bounded contract and evidence.
 
-Checkpoints bind the model bytes, exact safe-binding source, literal llama.cpp
-revision, adapter build identity, and exact session allocation options; native
-state is opaque and is not a portable interchange format. A failed automatic
+Checkpoints bind the model bytes, binding and upstream llama.cpp revisions,
+binding source identity, adapter build identity and session allocation options.
+The identity records the two declared package checksums for the pinned registry
+contract or the paired build's digest over both bindings and their patches. A failed automatic
 steering cleanup or partial checkpoint restore poisons the session, and
 subsequent mutation returns `Error::Poisoned`.
 

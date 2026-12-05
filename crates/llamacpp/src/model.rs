@@ -14,7 +14,7 @@ use logit_loom::{Digest, TextModelTopologyV1, TextSpeculativeMechanismV1, TokenI
 
 use crate::{
     ActivationConfiguration, Error, LLAMA_CPP_BINDING_SOURCE_REVISION, LLAMA_CPP_BINDING_VERSION,
-    LLAMA_CPP_REVISION, Session, SessionOptions, error::native,
+    LLAMA_CPP_REVISION, LLAMA_CPP_SOURCE_IDENTITY, Session, SessionOptions, error::native,
 };
 
 const MODEL_ARTIFACT_DOMAIN: &str = "llamacpp-model-file-blake3-v1";
@@ -43,7 +43,7 @@ impl Runtime {
         let compatibility = binding_compatibility_label();
         Ok(Self {
             native,
-            identity: Digest::of_bytes("llamacpp-binding-identity-v2", compatibility.as_bytes()),
+            identity: Digest::of_bytes("llamacpp-binding-identity-v3", compatibility.as_bytes()),
             compatibility,
         })
     }
@@ -608,7 +608,7 @@ pub fn binding_compatibility_label() -> String {
         features.join(",")
     };
     format!(
-        "{LLAMA_CPP_BINDING_VERSION};binding-revision={LLAMA_CPP_BINDING_SOURCE_REVISION};llama-revision={LLAMA_CPP_REVISION};logit-loom={};target={}-{}-{};features={features}",
+        "{LLAMA_CPP_BINDING_VERSION};binding-revision={LLAMA_CPP_BINDING_SOURCE_REVISION};llama-revision={LLAMA_CPP_REVISION};native-source={LLAMA_CPP_SOURCE_IDENTITY};logit-loom={};target={}-{}-{};features={features}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH,
         std::env::consts::OS,
@@ -692,6 +692,7 @@ mod tests {
         assert!(label.contains(LLAMA_CPP_BINDING_VERSION));
         assert!(label.contains(LLAMA_CPP_BINDING_SOURCE_REVISION));
         assert!(label.contains(LLAMA_CPP_REVISION));
+        assert!(label.contains(LLAMA_CPP_SOURCE_IDENTITY));
         assert!(label.contains(std::env::consts::ARCH));
         assert!(label.contains(std::env::consts::OS));
         assert!(label.contains("features="));
