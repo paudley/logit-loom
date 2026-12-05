@@ -422,7 +422,7 @@ impl Sdcpp {
         options.validate()?;
         let profile = artifacts.profile();
         let catalog = Catalog::embedded()?;
-        let profile_receipt = verify_profile_artifacts(&catalog, artifacts)?;
+        let profile_receipt = describe_profile_artifacts(&catalog, artifacts)?;
         let library_path = library_path.as_ref();
         let (api, library_sha256, devices) = open_companion(library_path)?;
         require_backend_device(&options.backend, &devices)?;
@@ -492,7 +492,7 @@ impl Sdcpp {
             krea_activation: None,
             _single_owner: PhantomData,
         };
-        let after_load = verify_profile_artifacts(&catalog, artifacts)?;
+        let after_load = describe_profile_artifacts(&catalog, artifacts)?;
         if after_load != loaded.profile_receipt {
             return Err(Error::Incompatible(
                 "profile artifacts changed while the native context was loading".to_owned(),
@@ -2147,7 +2147,7 @@ fn copy_native_tensor(pointer: *mut OwnedTensorV2) -> Result<(Vec<f32>, Vec<i64>
     Ok((values, shape))
 }
 
-fn verify_profile_artifacts(
+fn describe_profile_artifacts(
     catalog: &Catalog,
     artifacts: &ProfileArtifacts,
 ) -> Result<ProfileReceipt> {
@@ -2164,7 +2164,7 @@ fn verify_profile_artifacts(
         } => {
             receipts.push(
                 profile
-                    .verify_artifact(
+                    .describe_artifact(
                         &catalog_sha256,
                         "minit2i",
                         "minit2i-b-16/transformer/diffusion_pytorch_model.safetensors",
@@ -2175,7 +2175,7 @@ fn verify_profile_artifacts(
             );
             receipts.push(
                 profile
-                    .verify_artifact(
+                    .describe_artifact(
                         &catalog_sha256,
                         "flan-t5-large",
                         "model.safetensors",
@@ -2210,11 +2210,11 @@ fn verify_profile_artifacts(
     })
 }
 
-/// Verifies the one file the catalog names for a component role.
+/// Describes the one file the caller supplies for a component role.
 ///
-/// The role is the catalog source's `local_subdir`, so the exact artifact a
-/// profile accepts is written once, in the catalog, rather than repeated here
-/// per model.
+/// The role is the catalog source's `local_subdir`. The caller owns the
+/// file's identity, so the catalogued size and digest are not compared: the
+/// receipt records the catalog source and the file's observed size.
 fn verify_catalog_role(
     profile: &logit_loom_models::Profile,
     catalog_sha256: &str,
@@ -2238,7 +2238,7 @@ fn verify_catalog_role(
         )));
     };
     Ok(profile
-        .verify_artifact(catalog_sha256, source.id(), file.path(), local_path)?
+        .describe_artifact(catalog_sha256, source.id(), file.path(), local_path)?
         .receipt()
         .clone())
 }
