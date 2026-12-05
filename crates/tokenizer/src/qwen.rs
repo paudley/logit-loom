@@ -29,6 +29,7 @@ const QWEN35_PATTERN: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\
 const TOKENIZERS_REVISION: &str = "tokenizers-0.23.1";
 const UNICODE_REVISION: &str = "unicode-normalization-alignments-0.1.12";
 const ADAPTER_REVISION: &str = "qwen-ranked-bpe-v1";
+const TOKENIZERS_REVISION_V2: &str = "tokenizers-0.23.2";
 const ADAPTER_REVISION_V2: &str = "qwen-ranked-bpe-v2";
 
 /// Exact Qwen regex/pretokenizer family accepted by the adapter.
@@ -72,12 +73,6 @@ impl QwenDocumentKind {
     #[must_use]
     pub const fn ignore_merges(self) -> bool {
         matches!(self, Self::Qwen4)
-    }
-
-    /// Returns whether the document applies NFC normalization.
-    #[must_use]
-    pub const fn normalizes_nfc(self) -> bool {
-        !matches!(self, Self::Qwen4)
     }
 }
 
@@ -189,7 +184,11 @@ impl QwenRankedBpe {
             policy_schema,
         };
         let identity = identity_v2.legacy_v1()?;
-        let mut ordinary_added = pipeline.get_added_vocabulary().clone();
+        let mut ordinary_added = if kind == QwenDocumentKind::Qwen4 {
+            qwen4_ordinary_added(&document)?
+        } else {
+            pipeline.get_added_vocabulary().clone()
+        };
         ordinary_added.set_encode_special_tokens(true);
         Ok(Self {
             identity,
@@ -446,6 +445,29 @@ impl ExactTokenizer for QwenRankedBpe {
     }
 }
 
+/// Builds the added vocabulary used for Qwen4 ordinary text.
+///
+/// The Qwen4 chat encoding never turns a spelling inside content into a
+/// control token. The pipeline's ordinary-text switch skips only tokens marked
+/// special, so every added token is marked special here and the switch then
+/// skips all of them, including the non-special fill-in-the-middle and
+/// repository tokens.
+fn qwen4_ordinary_added(document: &Value) -> Result<AddedVocabulary, TokenizationError> {
+    let mut all_special = document.clone();
+    let added = all_special
+        .get_mut("added_tokens")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| TokenizationError::Invalid("Qwen added tokens are absent".to_owned()))?;
+    for token in added {
+        token["special"] = Value::Bool(true);
+    }
+    let bytes = serde_json::to_vec(&all_special)
+        .map_err(|error| TokenizationError::Invalid(format!("tokenizer JSON: {error}")))?;
+    let tokenizer = Tokenizer::from_bytes(bytes)
+        .map_err(|error| TokenizationError::Operator(error.to_string()))?;
+    Ok(tokenizer.get_added_vocabulary().clone())
+}
+
 fn policy_span(token: TokenId, start: u32, end: u32, offsets: OffsetPolicy) -> TokenSpan {
     if offsets == OffsetPolicy::Include {
         TokenSpan { token, start, end }
@@ -474,13 +496,13 @@ fn contract_identities(
         (
             Digest::of_serializable(
                 "qwen-tokenizer-unicode-contract-v2",
-                &(TOKENIZERS_REVISION, UNICODE_REVISION, kind),
+                &(TOKENIZERS_REVISION_V2, UNICODE_REVISION, kind),
             ),
             Digest::of_serializable(
                 "qwen-ranked-bpe-implementation-v2",
                 &(
                     ADAPTER_REVISION_V2,
-                    TOKENIZERS_REVISION,
+                    TOKENIZERS_REVISION_V2,
                     UNICODE_REVISION,
                     kind,
                     kernel.implementation(),
@@ -815,6 +837,9 @@ mod tests {
         tokenizer
             .add_special_tokens([AddedToken::from("<|im_start|>", true).normalized(false)])
             .unwrap();
+        tokenizer
+            .add_tokens([AddedToken::from("<|fim_prefix|>", false).normalized(false)])
+            .unwrap();
         let special = tokenizer.token_to_id("<|im_start|>").unwrap();
         (serde_json::to_vec(&tokenizer).unwrap(), special)
     }
@@ -958,6 +983,44 @@ mod tests {
         );
     }
 
+    /// Qwen4 content under ordinary-text policy never yields an added token,
+    /// including non-special ones; the Qwen3.5 option set keeps recognizing
+    /// non-special added tokens as before.
+    #[test]
+    fn qwen4_ordinary_text_never_produces_added_tokens() {
+        let source = b"<|im_start|>x<|fim_prefix|>ab";
+        let ordinary = policy(
+            BoundaryTokenPolicy::None,
+            SourceSpecialTokenPolicy::OrdinaryText,
+            OffsetPolicy::Include,
+            None,
+        );
+        let run = |bytes: &[u8]| {
+            let adapter = build(bytes).unwrap();
+            let mut tokens = Vec::new();
+            adapter
+                .tokenize_into(
+                    source,
+                    &ordinary,
+                    &mut tokens,
+                    &CancellationToken::default(),
+                )
+                .unwrap();
+            let added = ["<|im_start|>", "<|fim_prefix|>"].map(|token| {
+                TokenId::new(i32::try_from(adapter.pipeline.token_to_id(token).unwrap()).unwrap())
+                    .unwrap()
+            });
+            (tokens, added)
+        };
+        let (bytes, _) = fixture_with(QWEN35_PATTERN, false, true);
+        let (tokens, added) = run(&bytes);
+        assert!(tokens.iter().all(|span| !added.contains(&span.token)));
+        let (bytes, _) = fixture_with(QWEN35_PATTERN, true, false);
+        let (tokens, added) = run(&bytes);
+        assert!(tokens.iter().any(|span| span.token == added[1]));
+        assert!(tokens.iter().all(|span| span.token != added[0]));
+    }
+
     /// Only the Qwen2, Qwen3.5 and Qwen4 option sets are accepted; mixing a
     /// normalizer, regex family, and `ignore_merges` differently fails closed.
     #[test]
@@ -965,6 +1028,7 @@ mod tests {
         for (pattern, nfc, ignore_merges) in [
             (QWEN35_PATTERN, true, true),
             (QWEN35_PATTERN, false, false),
+            (QWEN2_PATTERN, true, true),
             (QWEN2_PATTERN, false, true),
             (QWEN2_PATTERN, false, false),
         ] {

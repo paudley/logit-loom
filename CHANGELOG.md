@@ -26,6 +26,9 @@ must be regenerated.
   domains; Qwen2 and Qwen3.5 identities are unchanged. The `qualify_qwen`
   example reports the document kind and, for Qwen4, whether the content
   segments of the published chat reference token IDs are reproduced.
+  Qwen4 ordinary-text tokenization recognizes no added token at all, including
+  the non-special fill-in-the-middle and repository tokens; the example fails
+  when the reference segments differ.
 - `Error::Allocation { what, bytes }` in the stable-diffusion.cpp adapter: the
   typed refusal returned when the host allocator cannot satisfy a request
   (classified as rejected).

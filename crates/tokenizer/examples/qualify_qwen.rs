@@ -40,6 +40,7 @@ const CORPUS: &[&str] = &[
     "Write a Python function to merge two sorted linked lists. <think>",
     "<think>\nreason</think><tool_response>ok</tool_response>",
     " function merge sorted linked lists Reasoning effort",
+    "<|fim_prefix|>def f():\n<|fim_suffix|>\n<|fim_middle|>x <|file_sep|> y<|repo_name|><|fim_pad|>",
     "\u{2003}\u{2009}\u{00a0}\t\n",
     "Z͑͗͛a̐͊l͌g̎o̅",
 ];
@@ -130,6 +131,9 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         cancelled_before_work,
     };
     println!("{}", serde_json::to_string_pretty(&receipt)?);
+    if receipt.qwen4_reference_segments_match == Some(false) {
+        return Err("published Qwen4 reference token IDs are not reproduced".into());
+    }
     Ok(())
 }
 
@@ -177,7 +181,22 @@ fn qualify_policy(
     tokenizer_json: &[u8],
     special_tokens: SourceSpecialTokenPolicy,
 ) -> Result<TokenizationOracleReceipt, Box<dyn Error + Send + Sync>> {
-    let mut reference = Tokenizer::from_bytes(tokenizer_json)?;
+    let mut reference = if ranked.document_kind() == QwenDocumentKind::Qwen4
+        && special_tokens == SourceSpecialTokenPolicy::OrdinaryText
+    {
+        // Qwen4 content never produces a control token, so every added token
+        // is marked special before the ordinary-text switch applies.
+        let mut document: serde_json::Value = serde_json::from_slice(tokenizer_json)?;
+        for token in document["added_tokens"]
+            .as_array_mut()
+            .ok_or("added_tokens is absent")?
+        {
+            token["special"] = serde_json::Value::Bool(true);
+        }
+        Tokenizer::from_bytes(serde_json::to_vec(&document)?)?
+    } else {
+        Tokenizer::from_bytes(tokenizer_json)?
+    };
     reference.set_encode_special_tokens(special_tokens == SourceSpecialTokenPolicy::OrdinaryText);
     let expected = CORPUS
         .iter()
