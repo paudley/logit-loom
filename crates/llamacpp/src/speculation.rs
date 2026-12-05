@@ -24,9 +24,9 @@ use logit_loom::{
 
 use crate::{
     ActivationCaptureOutput, ActivationConfiguration, ActivationProgramOutput, ContextKind, Error,
-    GenerationOutput, LLAMA_CPP_BINDING_SOURCE_REVISION, LLAMA_CPP_BINDING_VERSION,
-    LLAMA_CPP_REVISION, Model, PrefillOutput, Runtime, Session, SessionOptions, StateSnapshot,
+    GenerationOutput, Model, PrefillOutput, Runtime, Session, SessionOptions, StateSnapshot,
     activation::ActivationController,
+    binding_compatibility_label,
     error::native,
     sampler::build_sampler,
     steering::{
@@ -34,7 +34,7 @@ use crate::{
     },
 };
 
-const SPECULATION_IMPLEMENTATION_DOMAIN: &str = "llamacpp-speculation-implementation-v1";
+const SPECULATION_IMPLEMENTATION_DOMAIN: &str = "llamacpp-speculation-implementation-v2";
 const SPECULATIVE_VOCABULARY_CHECK_START: i32 = 5;
 const MAX_SPECULATIVE_VOCABULARY_DIFFERENCE: u32 = 128;
 
@@ -46,10 +46,7 @@ const MAX_SPECULATIVE_VOCABULARY_DIFFERENCE: u32 = 128;
 pub fn speculation_implementation_identity() -> Digest {
     Digest::of_bytes(
         SPECULATION_IMPLEMENTATION_DOMAIN,
-        format!(
-            "{LLAMA_CPP_BINDING_VERSION}|{LLAMA_CPP_BINDING_SOURCE_REVISION}|{LLAMA_CPP_REVISION}|target-authoritative-v1"
-        )
-        .as_bytes(),
+        format!("{}|target-authoritative-v1", binding_compatibility_label()).as_bytes(),
     )
 }
 
@@ -2649,10 +2646,7 @@ mod tests {
             speculation_implementation_identity(),
             Digest::of_bytes(
                 SPECULATION_IMPLEMENTATION_DOMAIN,
-                format!(
-                    "{LLAMA_CPP_BINDING_VERSION}|{LLAMA_CPP_BINDING_SOURCE_REVISION}|{LLAMA_CPP_REVISION}|target-authoritative-v1"
-                )
-                .as_bytes(),
+                format!("{}|target-authoritative-v1", binding_compatibility_label()).as_bytes(),
             )
         );
     }

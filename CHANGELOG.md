@@ -8,6 +8,12 @@ include breaking API changes.
 
 ## [Unreleased]
 
+The llama.cpp runtime and speculative implementation identities now include
+source identities for both binding crates. The registry label records both
+declared `0.7.0` checksums. Custom builds supply their paired source
+digest through Cargo. Checkpoints and plans carrying an older identity
+must be regenerated.
+
 ### Added
 
 - `Error::Allocation { what, bytes }` in the stable-diffusion.cpp adapter: the
