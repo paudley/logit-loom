@@ -16,6 +16,19 @@ must be regenerated.
 
 ### Added
 
+- `QwenRankedBpe` accepts the Qwen4 tokenizer document (no normalizer,
+  `ignore_merges`) beside the Qwen2 and Qwen3.5 documents. A pre-token that is
+  itself a vocabulary entry is emitted whole, as the `tokenizers` BPE model
+  does. `QwenDocumentKind` and `QwenRankedBpe::document_kind` report the
+  accepted option set; any other combination of normalizer, regex and
+  `ignore_merges` still fails closed. Qwen4 identities use the new
+  `qwen-tokenizer-unicode-contract-v2` and `qwen-ranked-bpe-implementation-v2`
+  domains; Qwen2 and Qwen3.5 identities are unchanged. The `qualify_qwen`
+  example reports the document kind and, for Qwen4, whether the content
+  segments of the published chat reference token IDs are reproduced.
+  Qwen4 ordinary-text tokenization recognizes no added token at all, including
+  the non-special fill-in-the-middle and repository tokens; the example fails
+  when the reference segments differ.
 - `Error::Allocation { what, bytes }` in the stable-diffusion.cpp adapter: the
   typed refusal returned when the host allocator cannot satisfy a request
   (classified as rejected).
