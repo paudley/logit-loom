@@ -331,6 +331,53 @@ impl Profile {
             },
         })
     }
+
+    /// Describes one caller-supplied local file filling an exact catalog
+    /// entry, without comparing it to the catalogued size or digest.
+    ///
+    /// The caller owns the file's identity: the receipt names the catalog
+    /// source the file fills and records the file's observed size. No digest
+    /// is computed. The returned receipt excludes the local filesystem path.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unknown-artifact or metadata error.
+    pub fn describe_artifact(
+        &self,
+        catalog_sha256: &str,
+        source_id: &str,
+        artifact_path: &str,
+        local_path: impl AsRef<Path>,
+    ) -> Result<VerifiedArtifact, ArtifactError> {
+        let (source, artifact) = self
+            .find_artifact(source_id, artifact_path)
+            .ok_or_else(|| ArtifactError::Unknown {
+                profile: self.id.clone(),
+                source_id: source_id.to_owned(),
+                path: artifact_path.to_owned(),
+            })?;
+        let local_path = local_path.as_ref();
+        let bytes = std::fs::metadata(local_path)
+            .map_err(|source| ArtifactError::Metadata {
+                path: local_path.to_owned(),
+                source,
+            })?
+            .len();
+        Ok(VerifiedArtifact {
+            local_path: local_path.to_owned(),
+            receipt: ArtifactReceipt {
+                catalog_domain: CATALOG_IDENTITY_DOMAIN.to_owned(),
+                catalog_sha256: catalog_sha256.to_owned(),
+                profile_id: self.id.clone(),
+                source_id: source.id.clone(),
+                repository: source.repository.clone(),
+                revision: source.revision.clone(),
+                artifact_path: artifact.path.clone(),
+                bytes,
+                sha256: None,
+            },
+        })
+    }
 }
 
 /// Model modality.
@@ -513,9 +560,11 @@ pub struct ArtifactReceipt {
     pub revision: String,
     /// Source-relative artifact path.
     pub artifact_path: String,
-    /// Exact artifact size.
+    /// Exact artifact size: the catalogued size for a verified artifact, the
+    /// observed size for a described one.
     pub bytes: u64,
-    /// Verified SHA-256 digest, when the catalog declares one.
+    /// Verified SHA-256 digest, when the catalog declares one and the artifact
+    /// was verified rather than described.
     pub sha256: Option<String>,
 }
 
@@ -855,6 +904,34 @@ mod tests {
             sha256_bytes(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    /// A caller that owns its artifact's identity may load a file of another
+    /// size than the catalog lists for that source (for example a smaller
+    /// quantization). Describing it must accept the file and record its
+    /// observed size, with no digest claimed.
+    #[test]
+    fn described_artifact_of_another_size_is_accepted_at_its_observed_size() {
+        let catalog = Catalog::embedded().expect("packaged catalog should be valid");
+        let profile = catalog
+            .find_profile(QWEN3_SMALL_PROFILE_ID)
+            .expect("packaged profile");
+        let path = std::env::temp_dir().join(format!(
+            "logit-loom-describe-artifact-{}",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"seven b").expect("write fixture");
+        let described = profile.describe_artifact(
+            "catalog",
+            QWEN3_SMALL_SOURCE_ID,
+            QWEN3_SMALL_ARTIFACT_PATH,
+            &path,
+        );
+        std::fs::remove_file(&path).expect("remove fixture");
+        let receipt = described.expect("described artifact").receipt().clone();
+        assert_eq!(receipt.bytes, 7);
+        assert_eq!(receipt.sha256, None);
+        assert_eq!(receipt.source_id, QWEN3_SMALL_SOURCE_ID);
     }
 
     #[test]
