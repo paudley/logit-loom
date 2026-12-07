@@ -28,7 +28,8 @@ pub use mechanics::{
 };
 pub use model::{
     AuthorizedModelArtifact, DevicePolicy, MAX_TOKENIZATION_BYTES, Model, ModelOptions,
-    PreverifiedModelArtifact, Runtime, Tokenization, binding_compatibility_label,
+    PreverifiedModelArtifact, Runtime, Tokenization, architecture_implementation,
+    binding_compatibility_label,
 };
 pub use native_stage::DistributionProbe;
 pub use session::{
