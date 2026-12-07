@@ -653,7 +653,19 @@ fn optional_native_dimension(value: i32, field: &'static str) -> Result<Option<u
         .map_err(|_| Error::Incompatible(format!("{field} exceeds the u32 contract")))
 }
 
-fn architecture_implementation(runtime: &Digest, architecture: &str) -> Result<Digest, Error> {
+/// Computes the `llamacpp-architecture-implementation-v1` identity of one
+/// text-mechanics architecture without loading a model.
+///
+/// `runtime` is [`Runtime::identity`]. `architecture` is the exact
+/// `general.architecture` value from the GGUF metadata; it is hashed as the
+/// caller supplies it, so a caller must pass the value the artifact reports,
+/// not a normalized spelling. The result is the value a loaded [`Model`]
+/// reports in its text topology for the same runtime and architecture.
+///
+/// # Errors
+///
+/// Returns [`Error`] when the identity fields cannot be serialized for hashing.
+pub fn architecture_implementation(runtime: &Digest, architecture: &str) -> Result<Digest, Error> {
     Ok(Digest::of_serializable(
         "llamacpp-architecture-implementation-v1",
         &(
