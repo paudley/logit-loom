@@ -1,0 +1,37 @@
+# Logit Loom patch v24: Qwen-Image 2.1 prompt context refusal
+#
+# Applies to src/conditioning/conditioner.hpp at the root of the vendored
+# stable-diffusion.cpp upstream (native/stable-diffusion.cpp/upstream/stable-diffusion.cpp).
+#
+# Reason: the VERSION_QWEN_IMAGE_2_1 branch of the LLM embedder sets no max_length,
+# and the tokenizer truncates silently at max_length. A prompt longer than the
+# encoder's native context therefore loses its end without an error. The bound is
+# the encoder's own context, LLMConfig::max_position_embeddings, which the
+# QWEN3_VL architecture sets to 262144: the same value as qwen3vl.context_length
+# in the encoder GGUF. The branch refuses such a prompt, image pads included,
+# instead of truncating it.
+diff --git src/conditioning/conditioner.hpp src/conditioning/conditioner.hpp
+index 0062c4e..40b90f2 100644
+--- src/conditioning/conditioner.hpp
++++ src/conditioning/conditioner.hpp
+@@ -2665,6 +2665,20 @@ struct LLMEmbedder : public Conditioner {
+             prompt += conditioner_params.text.empty() ? " " : conditioner_params.text;
+             prompt_attn_range.second = static_cast<int>(prompt.size());
+             prompt += "<|im_end|>\n<|im_start|>assistant\n";
++            // Logit Loom: the tokenizer truncates silently at max_length, and this
++            // branch sets none, so a prompt past the encoder's native context would
++            // lose its end. The whole prompt, image pads included, is refused here
++            // instead. The count is the encoder's own tokenization of the prompt.
++            std::vector<int> full_tokens;
++            if (!tokenizer->encode(prompt, full_tokens, nullptr)) {
++                return {};
++            }
++            const size_t native_context = static_cast<size_t>(llm->config.max_position_embeddings);
++            if (full_tokens.size() > native_context) {
++                LOG_ERROR("Qwen Image 2.1 prompt is %zu tokens, longer than the encoder context of %zu tokens",
++                          full_tokens.size(), native_context);
++                return {};
++            }
+         } else if (sd_version_is_qwen_image(version) || sd_version_is_mage_flow(version)) {
+             if (llm->enable_vision && conditioner_params.ref_images != nullptr && !conditioner_params.ref_images->empty()) {
+                 LOG_INFO("%s", sd_version_is_mage_flow(version) ? "MageFlowEditPipeline" : "QwenImageEditPlusPipeline");

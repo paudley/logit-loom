@@ -120,6 +120,8 @@ then
 [`logit-loom-sealed-sources-v23.patch`](logit-loom-sealed-sources-v23.patch),
 and
 [`logit-loom-igpu-capacity-v23.patch`](logit-loom-igpu-capacity-v23.patch),
+then
+[`logit-loom-qwen-image-context-v24.patch`](logit-loom-qwen-image-context-v24.patch),
 and finally the exact ggml
 [`logit-loom-vulkan-budget-v8.patch`](logit-loom-vulkan-budget-v8.patch),
 [`logit-loom-vulkan-errors-v10.patch`](logit-loom-vulkan-errors-v10.patch), and
@@ -259,6 +261,10 @@ version is unchanged; only the reported upstream commit differs.
 - `igpu-capacity-v23` backports upstream PR #2124 (open, head
   `cdc66779`, issue #2022): a wrapped Vulkan free-memory report on an
   integrated GPU falls back to tracked residency instead of reporting zero.
+- `qwen-image-context-v24` refuses a Qwen-Image 2.1 prompt, image pads
+  included, that is longer than the encoder's native context
+  (`max_position_embeddings`, 262144 for Qwen3-VL) instead of letting the
+  tokenizer truncate it at no `max_length`.
 - The eight ggml patches are ported to the split backend: the allocation
   ceiling's counter and helpers live in `ggml-vulkan-types.h` as C++17 inline
   definitions shared by every backend translation unit, allocation and its

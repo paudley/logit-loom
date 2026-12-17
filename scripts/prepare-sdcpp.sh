@@ -70,6 +70,7 @@ patch_files=(
     "${repo_root}/native/stable-diffusion.cpp/logit-loom-upstream-parity-v23.patch"
     "${repo_root}/native/stable-diffusion.cpp/logit-loom-sealed-sources-v23.patch"
     "${repo_root}/native/stable-diffusion.cpp/logit-loom-igpu-capacity-v23.patch"
+    "${repo_root}/native/stable-diffusion.cpp/logit-loom-qwen-image-context-v24.patch"
 )
 ggml_patches=(
     "${repo_root}/native/stable-diffusion.cpp/logit-loom-vulkan-budget-v8.patch"
