@@ -12,6 +12,9 @@ upstream_tree_sha256="04e2de27a19f4924314d3ee48e23634fb4fd96e353a5769e76b85e262a
 
 usage() {
     echo "usage: $0 --source DIR --build DIR --backend vulkan|hip|cuda|metal [--git-ceiling]" >&2
+    echo "       $0 --source DIR --patch-only [--git-ceiling]" >&2
+    echo "  --patch-only   stop after the patched source tree is written: no configure," >&2
+    echo "                 no build, and no --build or --backend" >&2
     echo "  --git-ceiling  accept a source directory inside a Git work tree (for" >&2
     echo "                 example a git-ignored directory of the calling project) by" >&2
     echo "                 blocking Git's repository discovery above it for git apply" >&2
@@ -22,10 +25,15 @@ source_dir=""
 build_dir=""
 backend=""
 git_ceiling=0
+patch_only=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --git-ceiling)
             git_ceiling=1
+            shift
+            ;;
+        --patch-only)
+            patch_only=1
             shift
             ;;
         --source)
@@ -47,7 +55,16 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [[ -z "${source_dir}" || -z "${build_dir}" || -z "${backend}" ]]; then
+if [[ "${patch_only}" == 1 ]]; then
+    if [[ -z "${source_dir}" || -n "${build_dir}" || -n "${backend}" ]]; then
+        usage
+        exit 2
+    fi
+    # The tree is never configured, so the build directory only has to satisfy
+    # the placement checks below.
+    build_dir="${source_dir}.unused-build"
+    backend="vulkan"
+elif [[ -z "${source_dir}" || -z "${build_dir}" || -z "${backend}" ]]; then
     usage
     exit 2
 fi
@@ -70,6 +87,7 @@ patch_files=(
     "${repo_root}/native/stable-diffusion.cpp/logit-loom-upstream-parity-v23.patch"
     "${repo_root}/native/stable-diffusion.cpp/logit-loom-sealed-sources-v23.patch"
     "${repo_root}/native/stable-diffusion.cpp/logit-loom-igpu-capacity-v23.patch"
+    "${repo_root}/native/stable-diffusion.cpp/logit-loom-page-release-v24.patch"
 )
 ggml_patches=(
     "${repo_root}/native/stable-diffusion.cpp/logit-loom-vulkan-budget-v8.patch"
@@ -205,6 +223,10 @@ for ggml_patch in "${ggml_patches[@]}"; do
     fi
 done
 touch -- "${source_dir}/${marker}"
+if [[ "${patch_only}" == 1 ]]; then
+    echo "patched Logit Loom stable-diffusion.cpp source: ${source_dir}"
+    exit 0
+fi
 mkdir -p -- "${build_dir}"
 
 configure_log="${build_dir}/configure.log"

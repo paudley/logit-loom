@@ -1,0 +1,158 @@
+diff --git src/core/page_release.h src/core/page_release.h
+new file mode 100644
+index 0000000..ff7c413
+--- /dev/null
++++ src/core/page_release.h
+@@ -0,0 +1,82 @@
++#ifndef __SD_CORE_PAGE_RELEASE_H__
++#define __SD_CORE_PAGE_RELEASE_H__
++
++#include <cerrno>
++#include <cstdint>
++#include <string>
++
++#if defined(__linux__)
++#include <fcntl.h>
++#include <unistd.h>
++#endif
++
++// Releases the page cache of a weight file's byte ranges once the loader has
++// consumed them.
++//
++// The loader reads weights with buffered stream reads, so every file page it
++// touches stays in the page cache, and in the cgroup's accounting, until
++// reclaim. A tensor's pages are dead once its bytes have been uploaded, so the
++// loader asks the kernel to drop exactly that range.
++//
++// The release is advisory. posix_fadvise(POSIX_FADV_DONTNEED) may be ignored,
++// may skip pages that are dirty, mapped or shared with a reader of another
++// range, and is unsupported on some filesystems; the observed peak is what
++// counts, not an assumed one. Another reader of the same file that loads at
++// the same moment may reread released pages from disk, which costs latency and
++// I/O and never changes the bytes it reads. Only Linux implements it; on any
++// other platform open() succeeds and release() reports success without
++// advising anything.
++class PageRelease {
++public:
++    PageRelease() = default;
++    PageRelease(const PageRelease&)            = delete;
++    PageRelease& operator=(const PageRelease&) = delete;
++    ~PageRelease() {
++        close();
++    }
++
++    // Opens the descriptor read-only. Returns the errno value on failure, or 0.
++    int open(const std::string& path) {
++        close();
++#if defined(__linux__)
++        fd_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
++        if (fd_ < 0) {
++            return errno;
++        }
++#else
++        (void)path;
++#endif
++        return 0;
++    }
++
++    // Advises the kernel to drop the cached pages of [offset, offset + nbytes).
++    // Returns the error number posix_fadvise reports, or 0.
++    int release(uint64_t offset, uint64_t nbytes) const {
++#if defined(__linux__)
++        if (fd_ < 0) {
++            return EBADF;
++        }
++        return ::posix_fadvise(fd_, static_cast<off_t>(offset), static_cast<off_t>(nbytes), POSIX_FADV_DONTNEED);
++#else
++        (void)offset;
++        (void)nbytes;
++        return 0;
++#endif
++    }
++
++    void close() {
++#if defined(__linux__)
++        if (fd_ >= 0) {
++            ::close(fd_);
++            fd_ = -1;
++        }
++#endif
++    }
++
++private:
++#if defined(__linux__)
++    int fd_ = -1;
++#endif
++};
++
++#endif  // __SD_CORE_PAGE_RELEASE_H__
+diff --git src/model_loader.cpp src/model_loader.cpp
+index f14044d..3026657 100644
+--- src/model_loader.cpp
++++ src/model_loader.cpp
+@@ -4,6 +4,7 @@
+ #include <cinttypes>
+ #include <cstdarg>
+ #include <cstdlib>
++#include <cstring>
+ #include <fstream>
+ #include <functional>
+ #include <mutex>
+@@ -15,6 +16,7 @@
+ #include <unordered_map>
+ #include <vector>
+ 
++#include "core/page_release.h"
+ #include "core/util.h"
+ #include "model_io/gguf_io.h"
+ #include "model_io/safetensors_io.h"
+@@ -1136,7 +1138,9 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
+         for (int i = 0; i < n_threads; ++i) {
+             workers.emplace_back([&, file_path, is_zip]() {
+                 std::ifstream file;
+-                zip_t* zip = nullptr;
++                PageRelease page_release;
++                bool page_release_active = false;
++                zip_t* zip               = nullptr;
+                 if (is_zip) {
+                     zip = zip_open(file_path.c_str(), 0, 'r');
+                     if (zip == nullptr) {
+@@ -1151,6 +1155,13 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
+                         failed = true;
+                         return;
+                     }
++                    int open_error = page_release.open(file_path);
++                    if (open_error != 0) {
++                        LOG_ERROR("failed to open '%s' for page release: %s", file_path.c_str(), strerror(open_error));
++                        failed = true;
++                        return;
++                    }
++                    page_release_active = true;
+                 }
+ 
+                 std::vector<uint8_t> read_buffer;
+@@ -1336,6 +1347,24 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
+                         copy_to_backend_time_ms.fetch_add(t1 - t0);
+                     }
+ 
++                    // The tensor's bytes are consumed: uploaded, or converted into
++                    // the host destination. Release exactly the file range read
++                    // (the same offset and count as read_data). The release is
++                    // advisory: the kernel may ignore it, so the measured peak is
++                    // what counts, and a second reader of this file loading at the
++                    // same moment may reread released pages from disk, a cost in
++                    // latency and I/O that never changes the bytes it reads. An
++                    // unsupported or failed advice is warned once per worker and
++                    // does not fail the load.
++                    if (page_release_active) {
++                        int advice_error = page_release.release(tensor_storage.offset, nbytes_to_read);
++                        if (advice_error != 0) {
++                            LOG_WARN("page cache release failed for '%s': %s; further releases for this reader are skipped",
++                                     file_path.c_str(), strerror(advice_error));
++                            page_release_active = false;
++                        }
++                    }
++
+                     bytes_processed.fetch_add((uint64_t)nbytes_to_read);
+                 }
+                 if (zip != nullptr) {

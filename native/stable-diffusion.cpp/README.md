@@ -120,6 +120,8 @@ then
 [`logit-loom-sealed-sources-v23.patch`](logit-loom-sealed-sources-v23.patch),
 and
 [`logit-loom-igpu-capacity-v23.patch`](logit-loom-igpu-capacity-v23.patch),
+then
+[`logit-loom-page-release-v24.patch`](logit-loom-page-release-v24.patch),
 and finally the exact ggml
 [`logit-loom-vulkan-budget-v8.patch`](logit-loom-vulkan-budget-v8.patch),
 [`logit-loom-vulkan-errors-v10.patch`](logit-loom-vulkan-errors-v10.patch), and
@@ -259,6 +261,18 @@ version is unchanged; only the reported upstream commit differs.
 - `igpu-capacity-v23` backports upstream PR #2124 (open, head
   `cdc66779`, issue #2022): a wrapped Vulkan free-memory report on an
   integrated GPU falls back to tracked residency instead of reporting zero.
+- `page-release-v24` makes the loader release the page cache of each tensor's
+  file range once the tensor is uploaded. On the buffered (non-mmap, non-zip)
+  read path it opens a raw descriptor beside the stream and calls
+  `posix_fadvise(POSIX_FADV_DONTNEED)` for exactly the offset and byte count it
+  read. A descriptor that cannot be opened fails the load. The call is
+  advisory: the kernel may ignore it, so the measured cgroup peak is what
+  counts, not an assumed one, and a failed advice is warned once per reader
+  and the load continues. A second reader of the same file loading at the same
+  moment may reread released pages from disk, a cost in latency and I/O that
+  never changes the bytes it reads. The mmap and zip paths and the companion
+  ABI are unchanged. `scripts/test-sdcpp-page-release.sh` builds and runs a
+  model-free check of the release against the patched tree.
 - The eight ggml patches are ported to the split backend: the allocation
   ceiling's counter and helpers live in `ggml-vulkan-types.h` as C++17 inline
   definitions shared by every backend translation unit, allocation and its
