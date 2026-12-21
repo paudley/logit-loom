@@ -5,6 +5,7 @@
 
 mod batch;
 mod bpe;
+mod gguf;
 mod cache;
 mod chunk;
 mod operator;
@@ -32,6 +33,7 @@ pub use oracle::{TokenizationOracleCase, TokenizationOracleReceipt, qualify_toke
 pub use pool::{
     DedicatedPool, MAX_POOL_QUEUE, MAX_POOL_WORKERS, PoolConfig, PoolError, PoolJob, PoolReceipt,
 };
+pub use gguf::qwen_tokenizer_from_gguf;
 pub use qwen::{QwenDocumentKind, QwenPretokenizer, QwenRankedBpe, QwenTokenizerConfig};
 pub use sink::{
     CountingSink, SinkFlow, TokenIdSliceSink, TokenOutputSink, VecTokenSink, tokenize_via_scratch,
