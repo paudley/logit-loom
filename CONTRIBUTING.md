@@ -20,7 +20,7 @@ and publication scope are agreed.
 
 ## Development setup
 
-The workspace pins Rust 1.97.1. Building the llama.cpp adapter also requires a
+The minimum supported Rust version is 1.101.0. Building the llama.cpp adapter also requires a
 C/C++ toolchain, CMake, and libclang. Accelerator backends require the
 corresponding platform SDK.
 

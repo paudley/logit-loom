@@ -256,6 +256,7 @@ must be regenerated.
 
 ### Changed
 
+- The minimum supported Rust version is 1.101.0.
 - The stable-diffusion.cpp companion is rebuilt on upstream
   `2988060a4338a5dcd94721c964a8e87003c1ac8b` (ggml `d25b121c`) instead of
   `ea4e566c` (ggml `eced84c8`). Every patch is ported; the companion ABI

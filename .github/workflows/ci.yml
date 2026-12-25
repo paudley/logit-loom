@@ -34,7 +34,7 @@ jobs:
         if: runner.os == 'Windows'
         run: git config --global core.longpaths true
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.97.1 --profile minimal
+        run: rustup toolchain install 1.101.0 --profile minimal
       - name: Test backend-neutral crates
         run: cargo test -p logit-loom-core -p logit-loom --all-targets --locked
       - name: Test backend-neutral rustdoc
@@ -49,7 +49,7 @@ jobs:
       - name: Install native build prerequisites
         run: sudo apt-get update && sudo apt-get install -y cmake clang libclang-dev
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.97.1 --profile minimal --component clippy,rustfmt
+        run: rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
