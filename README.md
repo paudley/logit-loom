@@ -338,7 +338,7 @@ explicitly supplied local model and backend feature.
 
 ## Development
 
-The pinned toolchain is Rust 1.97.1.
+The minimum supported Rust version is 1.101.0.
 
 ```sh
 make check

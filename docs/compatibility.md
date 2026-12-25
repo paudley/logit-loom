@@ -4,8 +4,8 @@
 
 ## Rust and crate versions
 
-The current minimum supported Rust version is 1.97.1, pinned in
-`rust-toolchain.toml`. All publishable crates use the same release version; the
+The current minimum supported Rust version is 1.101.0, declared in
+`Cargo.toml`. All publishable crates use the same release version; the
 unpublished repository `xtask` remains `0.0.0`. The API is pre-1.0 and may
 change between minor releases.
 

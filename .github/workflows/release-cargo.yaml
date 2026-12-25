@@ -28,7 +28,7 @@ jobs:
       - name: Install native build prerequisites
         run: sudo apt-get update && sudo apt-get install -y cmake clang libclang-dev
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.97.1 --profile minimal --component clippy,rustfmt
+        run: rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt
       - name: Verify tag and changelog
         shell: bash
         run: |
@@ -68,7 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.97.1 --profile minimal
+        run: rustup toolchain install 1.101.0 --profile minimal
       - name: Install cargo-audit
         run: cargo install cargo-audit --version 0.22.2 --locked
       - name: Audit the exact lockfile
@@ -90,7 +90,7 @@ jobs:
       - name: Install native build prerequisites
         run: sudo apt-get update && sudo apt-get install -y cmake clang libclang-dev
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.97.1 --profile minimal
+        run: rustup toolchain install 1.101.0 --profile minimal
       - name: Authenticate to crates.io
         id: crates_io
         uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
