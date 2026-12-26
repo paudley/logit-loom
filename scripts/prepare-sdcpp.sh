@@ -252,7 +252,15 @@ for expected in \
         exit 1
     fi
 done
-cmake --build "${build_dir}" --target stable-diffusion --parallel
+# A bare --parallel is an unlimited `make -j`. nproc counts the CPUs this
+# process may use, so a caller's CPU affinity makes the build smaller. macOS
+# has no nproc.
+if command -v nproc > /dev/null; then
+    jobs="$(nproc)"
+else
+    jobs="$(getconf _NPROCESSORS_ONLN)"
+fi
+cmake --build "${build_dir}" --target stable-diffusion --parallel "${jobs}"
 
 library="${build_dir}/bin/libstable-diffusion.so"
 if [[ "${backend}" == "metal" ]]; then
