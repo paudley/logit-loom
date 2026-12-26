@@ -1,0 +1,132 @@
+diff --git src/core/conv_2d_matrix.h src/core/conv_2d_matrix.h
+new file mode 100644
+index 0000000..bc3584c
+--- /dev/null
++++ src/core/conv_2d_matrix.h
+@@ -0,0 +1,49 @@
++#ifndef __SD_CORE_CONV_2D_MATRIX_H__
++#define __SD_CORE_CONV_2D_MATRIX_H__
++
++#include "ggml-backend.h"
++#include "ggml.h"
++
++// Reports whether a 2D convolution of x with weights w has to run directly on
++// the backend, because the backend cannot run its matrix form.
++//
++// ggml_conv_2d first writes a patch matrix (im2col) of
++//   kernel width * kernel height * input channels * output width * output height
++// elements and then multiplies it with the weights. A device refuses a tensor
++// larger than its limits. The scheduler then moves that step to the CPU and the
++// matrix to host memory, and reports nothing.
++//
++// The answer comes from the backend itself: it is true only where the backend
++// refuses a step of the matrix form and accepts the direct convolution. It is
++// false without a backend, and for weights that ggml_ext_conv_2d reshapes first.
++inline bool sd_conv_2d_exceeds_matrix(ggml_backend_t backend,
++                                      ggml_tensor* x,
++                                      ggml_tensor* w,
++                                      int s0,
++                                      int s1,
++                                      int p0,
++                                      int p1,
++                                      int d0,
++                                      int d1) {
++    if (backend == nullptr || w->ne[2] != x->ne[2]) {
++        return false;
++    }
++    // Both forms are described in a context of their own, so the caller's graph
++    // holds neither. The matrix form has seven tensors and the direct form one.
++    ggml_init_params params{};
++    params.mem_size   = 8 * ggml_tensor_overhead();
++    params.no_alloc   = true;
++    ggml_context* ctx = ggml_init(params);
++    GGML_ASSERT(ctx != nullptr);
++    ggml_conv_2d(ctx, w, x, s0, s1, p0, p1, d0, d1);
++    bool accepts_matrix = true;
++    for (ggml_tensor* step = ggml_get_first_tensor(ctx); step != nullptr; step = ggml_get_next_tensor(ctx, step)) {
++        accepts_matrix = accepts_matrix && ggml_backend_supports_op(backend, step);
++    }
++    const bool exceeds = !accepts_matrix &&
++                         ggml_backend_supports_op(backend, ggml_conv_2d_direct(ctx, w, x, s0, s1, p0, p1, d0, d1));
++    ggml_free(ctx);
++    return exceeds;
++}
++
++#endif  // __SD_CORE_CONV_2D_MATRIX_H__
+diff --git src/model/common/ggml_block.hpp src/model/common/ggml_block.hpp
+index 1d35b41..cd144ad 100644
+--- src/model/common/ggml_block.hpp
++++ src/model/common/ggml_block.hpp
+@@ -12,6 +12,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "core/conv_2d_matrix.h"
+ #include "core/ggml_extend.h"
+ #include "core/ggml_runner.h"
+ #include "model.h"
+@@ -553,6 +554,14 @@ public:
+         if (bias) {
+             b = params["bias"];
+         }
++        // Logit Loom: a full-resolution image can need a patch matrix larger than
++        // the device accepts. The scheduler would run that step on the CPU and
++        // hold the matrix in host memory.
++        const bool direct = ctx->conv2d_direct_enabled ||
++                            sd_conv_2d_exceeds_matrix(ctx->backend, x, w,
++                                                      stride.second, stride.first,
++                                                      padding.second, padding.first,
++                                                      dilation.second, dilation.first);
+         if (ctx->weight_adapter) {
+             WeightAdapter::ForwardParams forward_params;
+             forward_params.op_type           = WeightAdapter::ForwardParams::op_type_t::OP_CONV2D;
+@@ -562,7 +571,7 @@ public:
+             forward_params.conv2d.p1         = padding.first;
+             forward_params.conv2d.d0         = dilation.second;
+             forward_params.conv2d.d1         = dilation.first;
+-            forward_params.conv2d.direct     = ctx->conv2d_direct_enabled;
++            forward_params.conv2d.direct     = direct;
+             forward_params.conv2d.circular_x = ctx->circular_x_enabled;
+             forward_params.conv2d.circular_y = ctx->circular_y_enabled;
+             forward_params.conv2d.scale      = scale;
+@@ -578,7 +587,7 @@ public:
+                                 padding.first,
+                                 dilation.second,
+                                 dilation.first,
+-                                ctx->conv2d_direct_enabled,
++                                direct,
+                                 ctx->circular_x_enabled,
+                                 ctx->circular_y_enabled,
+                                 scale);
+diff --git src/model/vae/wan_vae.hpp src/model/vae/wan_vae.hpp
+index 9dd30fd..4c2cb52 100644
+--- src/model/vae/wan_vae.hpp
++++ src/model/vae/wan_vae.hpp
+@@ -4,6 +4,7 @@
+ #include <map>
+ #include <memory>
+ #include <utility>
++#include "core/conv_2d_matrix.h"
+ #include "core/ggml_extend_backend.h"
+ #include "core/ggml_tensor_utils.h"
+ 
+@@ -95,10 +96,15 @@ namespace WAN {
+                 }
+                 ggml_tensor* x2 = ggml_reshape_4d(ctx->ggml_ctx, x, x->ne[0], x->ne[1], in_channels, 1);
+                 ggml_tensor* w2 = ggml_reshape_4d(ctx->ggml_ctx, w, w->ne[0], w->ne[1], in_channels, out_channels);
+-                x2              = ggml_ext_conv_2d(ctx->ggml_ctx, x2, w2, b,
+-                                                   std::get<2>(stride), std::get<1>(stride), 0, 0,
+-                                                   std::get<2>(dilation), std::get<1>(dilation),
+-                                                   ctx->conv2d_direct_enabled, false, false, scale);
++                // Logit Loom: as in Conv2d::forward.
++                const bool direct = ctx->conv2d_direct_enabled ||
++                                    sd_conv_2d_exceeds_matrix(ctx->backend, x2, w2,
++                                                              std::get<2>(stride), std::get<1>(stride), 0, 0,
++                                                              std::get<2>(dilation), std::get<1>(dilation));
++                x2                = ggml_ext_conv_2d(ctx->ggml_ctx, x2, w2, b,
++                                                     std::get<2>(stride), std::get<1>(stride), 0, 0,
++                                                     std::get<2>(dilation), std::get<1>(dilation),
++                                                     direct, false, false, scale);
+                 return ggml_reshape_4d(ctx->ggml_ctx, x2, x2->ne[0], x2->ne[1], 1, out_channels);
+             }
+             return ggml_ext_conv_3d(ctx->ggml_ctx, ctx->backend, x, w, b, in_channels,
