@@ -122,6 +122,8 @@ and
 [`logit-loom-igpu-capacity-v23.patch`](logit-loom-igpu-capacity-v23.patch),
 then
 [`logit-loom-page-release-v24.patch`](logit-loom-page-release-v24.patch),
+then
+[`logit-loom-wan-direct-conv-v25.patch`](logit-loom-wan-direct-conv-v25.patch),
 and finally the exact ggml
 [`logit-loom-vulkan-budget-v8.patch`](logit-loom-vulkan-budget-v8.patch),
 [`logit-loom-vulkan-errors-v10.patch`](logit-loom-vulkan-errors-v10.patch), and
@@ -273,6 +275,18 @@ version is unchanged; only the reported upstream commit differs.
   never changes the bytes it reads. The mmap and zip paths and the companion
   ABI are unchanged. `scripts/test-sdcpp-page-release.sh` builds and runs a
   model-free check of the release against the patched tree.
+- `wan-direct-conv-v25` runs a one-frame `CausalConv3d` convolution directly
+  where the backend refuses the matrix form. `ggml_conv_2d` writes a patch
+  matrix before it multiplies, and at 1024x1024 a decoder of 288 channels needs
+  5,435,817,984 bytes for it, more than RADV allows in one buffer. The scheduler
+  then runs that step on the CPU and holds the matrix in host memory without an
+  error. The layer asks `ggml_backend_supports_op` for the matrix step, and uses
+  the direct convolution only when that step is refused and the direct one is
+  accepted. A convolution whose matrix fits keeps its graph. The direct form is
+  another shader, so the values of a changed layer can differ. The patch makes no
+  claim about image quality or speed. The companion ABI is unchanged.
+  `scripts/test-sdcpp-direct-conv.sh` builds and runs a model-free check of the
+  decision against the patched tree.
 - The eight ggml patches are ported to the split backend: the allocation
   ceiling's counter and helpers live in `ggml-vulkan-types.h` as C++17 inline
   definitions shared by every backend translation unit, allocation and its

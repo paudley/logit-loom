@@ -20,6 +20,10 @@ must be regenerated.
   tensor's file range after upload (`page-release-v24`). The release is
   advisory and the effect on a load's memory peak is measured per deployment.
   The companion ABI is unchanged.
+- A one-frame convolution of a Wan-family VAE runs directly where its patch
+  matrix exceeds the device's largest buffer (`wan-direct-conv-v25`). The matrix
+  previously moved to the CPU and to host memory. Values of such a layer can
+  differ. The companion ABI is unchanged.
 - `QwenRankedBpe` accepts the Qwen4 tokenizer document (no normalizer,
   `ignore_merges`) beside the Qwen2 and Qwen3.5 documents. A pre-token that is
   itself a vocabulary entry is emitted whole, as the `tokenizers` BPE model
