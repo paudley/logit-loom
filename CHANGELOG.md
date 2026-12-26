@@ -25,6 +25,8 @@ must be regenerated.
   (`direct-conv-v25`), for example because the patch matrix exceeds the
   device's largest buffer. That step previously moved to the CPU and to host
   memory. Values of such a layer can differ. The companion ABI is unchanged.
+- `scripts/prepare-sdcpp.sh` starts at most as many compiles as the CPUs its
+  process may use. The count was unlimited.
 - `QwenRankedBpe` accepts the Qwen4 tokenizer document (no normalizer,
   `ignore_merges`) beside the Qwen2 and Qwen3.5 documents. A pre-token that is
   itself a vocabulary entry is emitted whole, as the `tokenizers` BPE model
