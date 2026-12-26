@@ -275,8 +275,8 @@ version is unchanged; only the reported upstream commit differs.
   never changes the bytes it reads. The mmap and zip paths and the companion
   ABI are unchanged. `scripts/test-sdcpp-page-release.sh` builds and runs a
   model-free check of the release against the patched tree.
-- `direct-conv-v25` runs a 2D convolution directly where the backend refuses its
-  matrix form. `ggml_conv_2d` writes a patch matrix before it multiplies. At
+- `direct-conv-v25` runs a convolution of two layer classes directly where the
+  backend refuses its matrix form. `ggml_conv_2d` writes a patch matrix before it multiplies. At
   1024x1024 a Wan-family decoder with 288 channels at full resolution has two
   convolutions that each need 5,435,817,984 bytes for it, more than RADV allows
   in one buffer. The scheduler then runs that step on the CPU and holds the
@@ -284,8 +284,10 @@ version is unchanged; only the reported upstream commit differs.
   and the one-frame path of the Wan `CausalConv3d` ask
   `ggml_backend_supports_op` for each step of the matrix form. They use the
   direct convolution only when a step is refused and the direct one is accepted,
-  with or without a weight adapter. A convolution whose matrix form is accepted
-  keeps its graph. The question goes to the module's main backend, also for a
+  with or without a weight adapter. A layer whose matrix form is accepted keeps
+  its graph. The answer for a layer also decides the form of the convolutions
+  that its weight adapter adds, including those that would fit. Other layers that
+  convolve, such as `Conv2d_grouped`, do not ask. The question goes to the module's main backend, also for a
   layer whose weights are on another device. The direct form is another shader,
   so the values of a changed layer can differ. The patch makes no claim about
   image quality or speed. The companion ABI is unchanged.

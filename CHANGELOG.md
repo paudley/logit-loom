@@ -20,8 +20,9 @@ must be regenerated.
   tensor's file range after upload (`page-release-v24`). The release is
   advisory and the effect on a load's memory peak is measured per deployment.
   The companion ABI is unchanged.
-- A 2D convolution runs directly where the backend refuses a step of its matrix
-  form (`direct-conv-v25`), for example because the patch matrix exceeds the
+- The shared `Conv2d` layer and the one-frame path of the Wan `CausalConv3d` run
+  a convolution directly where the backend refuses a step of its matrix form
+  (`direct-conv-v25`), for example because the patch matrix exceeds the
   device's largest buffer. That step previously moved to the CPU and to host
   memory. Values of such a layer can differ. The companion ABI is unchanged.
 - `QwenRankedBpe` accepts the Qwen4 tokenizer document (no normalizer,

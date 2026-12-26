@@ -19,13 +19,17 @@ usage() {
 source_dir=""
 work_dir=""
 while [[ $# -gt 0 ]]; do
+    if [[ $# -lt 2 ]]; then
+        usage
+        exit 2
+    fi
     case "$1" in
         --source)
-            source_dir="${2:-}"
+            source_dir="$2"
             shift 2
             ;;
         --work)
-            work_dir="${2:-}"
+            work_dir="$2"
             shift 2
             ;;
         *)

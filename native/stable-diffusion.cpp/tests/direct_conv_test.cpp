@@ -176,8 +176,8 @@ int main() {
     // A device without the direct form keeps the matrix form.
     expect(decoder(64, Limits{RADV_LARGEST, RADV_LARGEST, false}).direct, 0, "direct convolutions on a device without them");
 
-    expect(adapter_asks_for_direct(1024), true, "the form asked of a weight adapter over the limit");
-    expect(adapter_asks_for_direct(768), false, "the form asked of a weight adapter under the limit");
+    expect(adapter_asks_for_direct(1024), true, "direct form in a weight adapter over the limit");
+    expect(adapter_asks_for_direct(768), false, "direct form in a weight adapter under the limit");
 
     constexpr size_t matrix = 5435817984;
     expect(exceeds({matrix, matrix, true}), false, "a matrix of exactly the limit");
