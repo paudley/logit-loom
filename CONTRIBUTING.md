@@ -80,6 +80,8 @@ By submitting a contribution, you represent that you have the right to do so
 and that it does not include incompatible code, model assets, private data, or
 third-party material without appropriate notice.
 
+Contributors are responsible for the provenance and licensing of everything they submit, regardless of the tools, methods or assistance used in its creation.
+
 ## Conduct and security
 
 Participation is governed by [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). Report
