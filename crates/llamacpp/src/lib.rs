@@ -56,7 +56,7 @@ pub use structured::{
 };
 
 /// Exact native Rust binding version used by this adapter release.
-pub const LLAMA_CPP_BINDING_VERSION: &str = "llama-cpp-4:0.7.0";
+pub const LLAMA_CPP_BINDING_VERSION: &str = "llama-cpp-4:0.13.0";
 /// Source revision on which the linked native binding is based.
 pub const LLAMA_CPP_BINDING_SOURCE_REVISION: &str = env!("LOOM_LLAMA_BINDING_REVISION");
 /// Upstream llama.cpp revision on which the linked native sources are based.

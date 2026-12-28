@@ -26,15 +26,15 @@ fn main() -> Result<(), String> {
     let source = metadata("DEP_LLAMA_SOURCE_IDENTITY")?;
 
     let (binding, upstream, source) = match (binding.as_deref(), upstream.as_deref(), source.as_deref()) {
-        // Registry release 0.7.0 predates links metadata. Cargo does not expose
+        // Registry release 0.13.0 omits source metadata. Cargo does not expose
         // dependency provenance here, so label these as the declared pins.
         // Any source override must supply the full binding pair's metadata.
         (None, None, None) => (
-            "49d8c466cd9674601e5a0467747cd152402de595",
-            "22397c31a00e78f55ae556c41fc78b717c5911bd",
+            "2819aebd2578ed2b45a263f120892b0e60f0c2aa",
+            "a6e8ceb47e12561bb39f0e630982d5673b8c68df",
             concat!(
-                "registry-pins:llama-cpp-4=sha256:1e96540d25df04a9ca6c6eeb01e8dea0cf7616ead1cae4853c37b7175dcba620,",
-                "llama-cpp-sys-4=sha256:214c3edb9ae21c244a7cad2caf8e33a98a68d1f82a070542bf482915bda17834",
+                "registry-pins:llama-cpp-4=sha256:639e8b5aa4bd36cbe024b63bdfc26e346f57118da2093ab0f49a4246baf5aab7,",
+                "llama-cpp-sys-4=sha256:3766d86d876f442b1d67bd9f9c65f12033f08a8a63c837e9d70ba2714e6ef1d2",
             ),
         ),
         (Some(binding), Some(upstream), Some(source)) => {
