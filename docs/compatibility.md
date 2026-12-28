@@ -100,9 +100,9 @@ measurements remain separate. Create-new component transforms use
 source artifact identity.
 
 `logit-loom-llamacpp` pins `llama-cpp-4` and `llama-cpp-sys-4` to registry
-release `0.7.0`. Both packages record binding revision
-`49d8c466cd9674601e5a0467747cd152402de595`. Its llama.cpp submodule points to
-`22397c31a00e78f55ae556c41fc78b717c5911bd` (`b10881`). The binding provides
+release `0.13.0`. Both packages record binding revision
+`2819aebd2578ed2b45a263f120892b0e60f0c2aa`. Its llama.cpp submodule points to
+`a6e8ceb47e12561bb39f0e630982d5673b8c68df` (`b13588`). The binding provides
 bounded tensor transactions, native decode-lifecycle hooks, lifetime-bound MTP
 and EAGLE-3 sessions, versioned exact implementation state,
 allocation-reusing tokenization and raw-piece sinks, and a count-only tokenizer
@@ -127,12 +127,11 @@ compatibility for a changed native revision.
 
 The readable runtime compatibility label includes the binding version and
 revision, upstream llama.cpp revision, binding source identity, adapter version,
-target and enabled adapter features. The registry release predates build
-metadata. Its `registry-pins:` label records the declared SHA-256 checksums
+target and enabled adapter features. The registry release omits source metadata. Its `registry-pins:` label records the declared SHA-256 checksums
 of both packages from `Cargo.lock`:
 
-- `llama-cpp-4` — `1e96540d25df04a9ca6c6eeb01e8dea0cf7616ead1cae4853c37b7175dcba620`
-- `llama-cpp-sys-4` — `214c3edb9ae21c244a7cad2caf8e33a98a68d1f82a070542bf482915bda17834`
+- `llama-cpp-4` — `639e8b5aa4bd36cbe024b63bdfc26e346f57118da2093ab0f49a4246baf5aab7`
+- `llama-cpp-sys-4` — `3766d86d876f442b1d67bd9f9c65f12033f08a8a63c837e9d70ba2714e6ef1d2`
 
 This label applies only to the exact unmodified registry packages. Cargo's
 build-script environment cannot distinguish these packages from replacements
@@ -172,7 +171,7 @@ default. `logit-loom-runtime` forwards the same feature names to the adapter:
 | `prebuilt` | Binding-provided prebuilt artifacts |
 | `native-cpu` | Host-native CPU tuning |
 
-At the pinned 0.7.0 release, the binding cannot authenticate prebuilt
+At the pinned 0.13.0 release, the binding cannot authenticate prebuilt
 archives against its active native patch set. Selecting `prebuilt` therefore
 uses the verified source build with a warning, and an explicit unverifiable
 `LLAMA_PREBUILT_DIR` is rejected. This feature must not skip the source build

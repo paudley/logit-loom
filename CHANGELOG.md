@@ -8,11 +8,16 @@ include breaking API changes.
 
 ## [Unreleased]
 
-The llama.cpp runtime and speculative implementation identities now include
-source identities for both binding crates. The registry label records both
-declared `0.7.0` checksums. Custom builds supply their paired source
-digest through Cargo. Checkpoints and plans carrying an older identity
-must be regenerated.
+## [0.3.0] - 2026-12-28
+
+Update the workspace dependencies, including the llama.cpp bindings. Keep
+`tokenizers` at `0.23.2` to preserve exact source byte offsets.
+
+The llama.cpp adapter pins both binding crates at `0.13.0` and llama.cpp at
+build `b13588`. Runtime and speculative implementation identities include
+the registry checksums for both binding crates. Custom builds supply their
+paired source digest through Cargo. Regenerate checkpoints and plans that
+carry an older identity.
 
 ### Added
 

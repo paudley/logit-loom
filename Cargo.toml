@@ -16,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.101.0"
 authors = ["Blackcat Informatics Inc."]
@@ -25,24 +25,24 @@ repository = "https://github.com/paudley/logit-loom"
 homepage = "https://github.com/paudley/logit-loom"
 
 [workspace.dependencies]
-blake3 = "1.8.5"
-llama-cpp-4 = { version = "=0.7.0", default-features = false }
-llama-cpp-sys-4 = { version = "=0.7.0", default-features = false }
-libloading = "0.9.0"
-logit-loom = { version = "=0.2.1", path = "crates/loom" }
-logit-loom-core = { version = "=0.2.1", path = "crates/core" }
-logit-loom-diffusion = { version = "=0.2.1", path = "crates/diffusion" }
-logit-loom-diffusion-sdcpp = { version = "=0.2.1", path = "crates/diffusion-sdcpp" }
-logit-loom-executor = { version = "=0.2.1", path = "crates/executor" }
-logit-loom-llamacpp = { version = "=0.2.1", path = "crates/llamacpp" }
-logit-loom-models = { version = "=0.2.1", path = "models" }
-logit-loom-tokenizer = { version = "=0.2.1", path = "crates/tokenizer" }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.150"
-sha2 = "0.11.0"
-thiserror = "2.0.19"
+blake3 = "1.8.9"
+llama-cpp-4 = { version = "=0.13.0", default-features = false }
+llama-cpp-sys-4 = { version = "=0.13.0", default-features = false }
+libloading = "0.9.1"
+logit-loom = { version = "=0.3.0", path = "crates/loom" }
+logit-loom-core = { version = "=0.3.0", path = "crates/core" }
+logit-loom-diffusion = { version = "=0.3.0", path = "crates/diffusion" }
+logit-loom-diffusion-sdcpp = { version = "=0.3.0", path = "crates/diffusion-sdcpp" }
+logit-loom-executor = { version = "=0.3.0", path = "crates/executor" }
+logit-loom-llamacpp = { version = "=0.3.0", path = "crates/llamacpp" }
+logit-loom-models = { version = "=0.3.0", path = "models" }
+logit-loom-tokenizer = { version = "=0.3.0", path = "crates/tokenizer" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+thiserror = "2.0.27"
 tokenizers = { version = "=0.23.2", default-features = false, features = ["onig"] }
-wide = "1.7.1"
+wide = "1.8.0"
 
 [workspace.lints.rust]
 # In a library crate every `pub` item is a dead_code lint ROOT, so `pub`
