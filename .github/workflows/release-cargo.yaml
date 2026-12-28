@@ -6,6 +6,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to resume
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -17,14 +23,44 @@ concurrency:
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  release-source:
+    name: Resolve the release tag
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - id: source
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "Resume publishing from the default branch" >&2
+            exit 1
+          fi
+          commit="$(git rev-parse HEAD)"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$commit" != "$GITHUB_SHA" ]]; then
+            echo "The release tag moved away from the event commit" >&2
+            exit 1
+          fi
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+
   release-check:
     name: Release checks
+    needs: release-source
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-source.outputs.commit }}
       - name: Install native build prerequisites
         run: sudo apt-get update && sudo apt-get install -y cmake clang libclang-dev
       - name: Install pinned Rust toolchain
@@ -33,8 +69,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          release_version="${GITHUB_REF_NAME#v}"
-          if [[ -z "${release_version}" || "${release_version}" == "${GITHUB_REF_NAME}" ]]; then
+          release_version="${RELEASE_TAG#v}"
+          if [[ -z "${release_version}" || "${release_version}" == "${RELEASE_TAG}" ]]; then
             echo "release tag must have the form vVERSION" >&2
             exit 1
           fi
@@ -49,7 +85,7 @@ jobs:
             exit 1
           fi
           if [[ "${workspace_versions[0]}" != "${release_version}" ]]; then
-            echo "tag ${GITHUB_REF_NAME} does not match workspace version ${workspace_versions[0]}" >&2
+            echo "tag ${RELEASE_TAG} does not match workspace version ${workspace_versions[0]}" >&2
             exit 1
           fi
           if ! grep -Fq "## [${release_version}] -" CHANGELOG.md; then
@@ -63,10 +99,13 @@ jobs:
 
   dependency-audit:
     name: RustSec advisory audit
+    needs: release-source
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-source.outputs.commit }}
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.101.0 --profile minimal
       - name: Install cargo-audit
@@ -75,11 +114,8 @@ jobs:
         run: cargo audit --deny warnings
 
   publish:
-    # The five new 0.2 crates are intentionally absent until their first
-    # manual publications and trusted-publisher records exist.
-    # See docs/releasing.md.
-    name: Publish configured crates
-    needs: [release-check, dependency-audit]
+    name: Publish workspace crates
+    needs: [release-source, release-check, dependency-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -87,6 +123,8 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-source.outputs.commit }}
       - name: Install native build prerequisites
         run: sudo apt-get update && sudo apt-get install -y cmake clang libclang-dev
       - name: Install pinned Rust toolchain
@@ -94,24 +132,71 @@ jobs:
       - name: Authenticate to crates.io
         id: crates_io
         uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
-      - name: Publish logit-loom-core
+      - name: Publish in dependency order
+        shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates_io.outputs.token }}
         run: |
-          cargo publish -p logit-loom-core --locked --dry-run
-          cargo publish -p logit-loom-core --locked
-      - name: Publish logit-loom
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates_io.outputs.token }}
-        run: |
-          cargo publish -p logit-loom --locked --dry-run
-          cargo publish -p logit-loom --locked
-      - name: Publish logit-loom-llamacpp
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates_io.outputs.token }}
-        run: |
-          cargo publish -p logit-loom-llamacpp --locked --dry-run
-          cargo publish -p logit-loom-llamacpp --locked
-      - name: Report expanded-workspace bootstrap requirement
-        run: |
-          echo "::notice::new 0.2 crates require the bootstrap sequence in docs/releasing.md"
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          release_sha="$(git rev-parse HEAD)"
+          crates=(
+            logit-loom-core
+            logit-loom-executor
+            logit-loom-models
+            logit-loom
+            logit-loom-diffusion
+            logit-loom-llamacpp
+            logit-loom-runtime
+            logit-loom-diffusion-sdcpp
+          )
+
+          registry_curl=(curl --silent --show-error --retry 3
+            --user-agent "Logit Loom release workflow (https://github.com/paudley/logit-loom)")
+          response="$(mktemp)"
+          trap 'rm -f -- "$response"' EXIT
+
+          wait_for_index() {
+            local crate="$1"
+            local index="https://index.crates.io/${crate:0:2}/${crate:2:2}/$crate"
+            local attempt
+            for ((attempt = 0; attempt < 12; attempt++)); do
+              if "${registry_curl[@]}" --fail --max-time 15 "$index" \
+                | jq -es --arg version "$version" 'any(.[]; .vers == $version and .yanked == false)' >/dev/null; then
+                return
+              fi
+              sleep 5
+            done
+            echo "Cargo's index did not confirm $crate $version" >&2
+            return 1
+          }
+
+          for crate in "${crates[@]}"; do
+            status="$("${registry_curl[@]}" --max-time 30 \
+              --output "$response" --write-out '%{http_code}' \
+              "https://crates.io/api/v1/crates/$crate/$version")"
+            case "$status" in
+              200)
+                jq -e '.version.yanked == false' "$response" >/dev/null
+                published_sha="$("${registry_curl[@]}" --fail --max-time 60 \
+                  "https://static.crates.io/crates/$crate/$crate-$version.crate" \
+                  | tar -xzO "$crate-$version/.cargo_vcs_info.json" \
+                  | jq -er 'select(.git.dirty != true) | .git.sha1')"
+                if [[ "$published_sha" != "$release_sha" ]]; then
+                  echo "$crate $version is already published from $published_sha, expected $release_sha" >&2
+                  exit 1
+                fi
+                wait_for_index "$crate"
+                printf '%s %s is already published from this release commit\n' "$crate" "$version"
+                ;;
+              404)
+                cargo publish -p "$crate" --locked --dry-run
+                cargo publish -p "$crate" --locked
+                wait_for_index "$crate"
+                ;;
+              *)
+                echo "crates.io returned HTTP $status for $crate $version" >&2
+                exit 1
+                ;;
+            esac
+          done

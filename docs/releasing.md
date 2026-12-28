@@ -75,15 +75,6 @@ the publishing job. The pinned crates.io authentication action exchanges the
 GitHub OIDC identity for a short-lived token and revokes it when the job
 finishes. Do not add a long-lived crates.io token to GitHub secrets.
 
-The initial publications of `logit-loom-executor`, `logit-loom-models`,
-`logit-loom-diffusion`, `logit-loom-runtime`, and
-`logit-loom-diffusion-sdcpp` are bootstrap exceptions. Publish each manually
-from the exact release tag only after every dependency earlier in the order
-below is indexed. Then create its trusted-publisher record with the identity
-above and add its publish step to the workflow in a separately reviewed
-change. Until those actions are complete, the workflow intentionally
-publishes only the three already configured crates.
-
 ## Publish order
 
 Publish and wait for crates.io indexing in this order:
@@ -106,21 +97,17 @@ cargo publish -p CRATE_NAME --locked
 
 Create one signed `vVERSION` tag from the exact release commit and push that
 tag. The tag must match the shared workspace version and a dated changelog
-heading; the workflow rejects mismatches, reruns the clean release gate and
-RustSec audit, then publishes its configured prefix of the order above.
+heading. The workflow reruns the clean release gate and RustSec audit, then
+publishes all workspace packages in the order above.
 
-For the first expanded-workspace release, wait for the workflow's three
-packages to be indexed. From the same tagged checkout, manually publish
-`logit-loom-executor`, wait for it to index, then publish
-`logit-loom-models`. Publish `logit-loom-diffusion` after both foundational
-packages resolve, then publish `logit-loom-runtime` and
-`logit-loom-diffusion-sdcpp` after their respective dependencies resolve. Run
-the dry run immediately before each publication. Do not manually publish from
-an untagged or modified tree.
+After reviewing a partial publication, dispatch the publishing workflow
+with the existing release tag as its `tag` input. The workflow checks out
+that tag for validation and publication. It skips an existing package
+version only when it is available for resolution and its published
+archive records the exact release commit. Keep the original signed tag.
 
 After all packages resolve from crates.io, create the GitHub release from the
-matching changelog section. A failed partially published release requires
-maintainer review; do not move or reuse its tag.
+matching changelog section.
 
 ## Verify
 
