@@ -27,6 +27,8 @@ include breaking API changes.
 - Public types of the `logit-loom`, `logit-loom-llamacpp`,
   `logit-loom-runtime` and `logit-loom-tokenizer` crates implement `Debug`.
   The output omits prompts, callbacks and cache keys.
+- Functions whose result has no other effect are marked `#[must_use]`. A caller
+  that ignores such a result gets a compiler warning.
 - The repository selects the nightly compiler for its gates and checks the
   minimum supported Rust version in a job of its own.
 - The lockfile holds the newest compatible dependency versions. `tokenizers`

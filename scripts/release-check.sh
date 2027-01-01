@@ -56,21 +56,21 @@ if ! grep -Fxq 'assets/logit-loom-krea-activation-v6.patch' <<<"${sdcpp_package_
     exit 1
 fi
 
-if rg -n --hidden --glob '!target/**' --glob '!.git/**' \
+if rg -n --hidden --glob '!target/**' --glob '!.git' \
     --glob '!scripts/release-check.sh' \
     '(/home/|Active/)' .; then
     echo "possible internal reference found" >&2
     exit 1
 fi
 
-if rg -n --hidden --glob '!target/**' --glob '!.git/**' \
+if rg -n --hidden --glob '!target/**' --glob '!.git' \
     --glob '!scripts/release-check.sh' \
     '(BEGIN (((RSA|OPENSSH|EC|PGP) )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)|AKIA[0-9A-Z]{16}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{36,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{30,}|cio[A-Za-z0-9_-]{20,})' .; then
     echo "possible credential material found" >&2
     exit 1
 fi
 
-if rg --files --hidden --glob '!target/**' --glob '!.git/**' \
+if rg --files --hidden --glob '!target/**' --glob '!.git' \
     --glob '*.gguf' --glob '*.safetensors' --glob '*.onnx' \
     --glob '*.pt' --glob '*.pth' --glob '*.bin' --glob '*.ckpt' | rg -q .; then
     echo "model artifact found in release checkout" >&2
