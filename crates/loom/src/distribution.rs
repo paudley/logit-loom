@@ -69,7 +69,7 @@ impl TokenDistribution {
         let log_normalizer = normalizer.ln();
         let entropy = (log_normalizer - weighted / normalizer).max(0.0);
         let top_token = i32::try_from(top_index)
-            .map_err(|_| DistributionError::new("vocabulary index exceeds i32"))
+            .map_err(|_out_of_range| DistributionError::new("vocabulary index exceeds i32"))
             .and_then(|raw| {
                 TokenId::new(raw).map_err(|error| DistributionError::new(error.to_string()))
             })?;
@@ -142,7 +142,11 @@ impl DistributionSummary {
     /// Closing report over rolling windows of `window` tokens, calling a
     /// window under `floor` nats collapsed. `None` before anything was
     /// measured.
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        reason = "window statistics accumulate in f64 and are reported as f32"
+    )]
     pub fn report(&self, window: usize, floor: f32) -> Option<DistributionReport> {
         let count = self.entropies.len();
         if count == 0 {
@@ -196,7 +200,10 @@ fn extremes(logits: &[f32]) -> Result<(f32, f32, usize), DistributionError> {
     }
     // Exact equality is the point: the maximum is one of these values, and a
     // tolerance could land on a near-tie instead.
-    #[allow(clippy::float_cmp)]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the maximum is one of the compared values, so equality is exact"
+    )]
     let top_index = logits
         .iter()
         .position(|&logit| logit == maximum)

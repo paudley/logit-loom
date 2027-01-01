@@ -417,7 +417,7 @@ impl Model {
     pub fn vocabulary_size(&self) -> Result<u32, Error> {
         validate_vocabulary_size(self.native.n_vocab())?;
         u32::try_from(self.native.n_vocab())
-            .map_err(|_| Error::Native("model vocabulary size exceeds u32".to_owned()))
+            .map_err(|_out_of_range| Error::Native("model vocabulary size exceeds u32".to_owned()))
     }
 
     /// Tokenizes exact UTF-8 input with the model tokenizer.
@@ -636,7 +636,7 @@ fn positive_native_dimension(value: i32, field: &'static str) -> Result<u32, Err
         )));
     }
     u32::try_from(value)
-        .map_err(|_| Error::Incompatible(format!("{field} exceeds the u32 contract")))
+        .map_err(|_out_of_range| Error::Incompatible(format!("{field} exceeds the u32 contract")))
 }
 
 fn optional_native_dimension(value: i32, field: &'static str) -> Result<Option<u32>, Error> {
@@ -650,7 +650,7 @@ fn optional_native_dimension(value: i32, field: &'static str) -> Result<Option<u
     }
     u32::try_from(value)
         .map(Some)
-        .map_err(|_| Error::Incompatible(format!("{field} exceeds the u32 contract")))
+        .map_err(|_out_of_range| Error::Incompatible(format!("{field} exceeds the u32 contract")))
 }
 
 /// Computes the `llamacpp-architecture-implementation-v1` identity of one

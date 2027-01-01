@@ -90,6 +90,17 @@ pub struct ObserverSet {
     failed: bool,
 }
 
+impl std::fmt::Debug for ObserverSet {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ObserverSet")
+            .field("observers", &self.entries.len())
+            .field("begun", &self.begun)
+            .field("failed", &self.failed)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ObserverSet {
     /// Creates a non-empty bounded observer set.
     ///
@@ -292,7 +303,7 @@ impl ObserverSet {
             )));
         }
         let piece_bytes = u64::try_from(token.piece.len())
-            .map_err(|_| ObserverError::new("observed byte count overflowed"))?;
+            .map_err(|_out_of_range| ObserverError::new("observed byte count overflowed"))?;
         let next_observed_bytes = first
             .receipt
             .observed_bytes
@@ -438,6 +449,19 @@ pub struct PrefillMonitor {
     failed: bool,
     stop_requested: bool,
     finished: bool,
+}
+
+impl std::fmt::Debug for PrefillMonitor {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PrefillMonitor")
+            .field("implementation", &self.implementation)
+            .field("receipt", &self.receipt)
+            .field("failed", &self.failed)
+            .field("stop_requested", &self.stop_requested)
+            .field("finished", &self.finished)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PrefillMonitor {

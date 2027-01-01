@@ -45,20 +45,50 @@ tokenizers = { version = "=0.23.2", default-features = false, features = ["onig"
 wide = "1.8.0"
 
 [workspace.lints.rust]
-# In a library crate every `pub` item is a dead_code lint ROOT, so `pub`
-# silently disables dead-code detection and a function whose only caller is
-# a test survives forever. Declared here, not as -Zcrate-attr in
-# .cargo/config.toml: rustflags apply to every unit compiled, INCLUDING path
-# dependencies in sibling repos we do not own. Workspace lints apply to
-# workspace MEMBERS only, which is the scope actually intended.
-unreachable_pub = "deny"
-missing_docs = "deny"
+# The two native adapters hold `unsafe` code behind stated proofs. Every other
+# library crate forbids it in its root.
 unsafe_code = "deny"
+# A `pub` item is a root of dead-code analysis, so an unreachable one hides a
+# function that only a test calls. Workspace lints reach members alone, which
+# leaves the policy of a dependent workspace unchanged.
+unreachable_pub = "deny"
+unused = { level = "deny", priority = -1 }
+dead_code = "deny"
+missing_docs = "deny"
+missing_debug_implementations = "warn"
+unused_crate_dependencies = "warn"
 unused_qualifications = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
 
 [workspace.lints.clippy]
-all = { level = "warn", priority = -1 }
+all = { level = "deny", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+
+# Suppressions are scoped and reasoned: #[expect(..., reason = "...")].
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+used_underscore_binding = "deny"
+
+# Unfinished and debugging code never lands.
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+
+# No untyped panic, print or silent exit on a non-test path.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+exit = "warn"
+mem_forget = "warn"
+unwrap_in_result = "warn"
+get_unwrap = "warn"
+string_slice = "warn"
+map_err_ignore = "warn"
+redundant_clone = "warn"
+
+# Pedantic noise with no trust value.
 module_name_repetitions = "allow"
 must_use_candidate = "allow"
 

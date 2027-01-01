@@ -16,7 +16,10 @@
 //!
 //! This module holds the adapter crate's only unsafe code; its contract is in
 //! `SAFETY.md`.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "this module is the native sampler boundary and states a proof beside each block"
+)]
 
 use std::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -280,10 +283,10 @@ unsafe extern "C" fn probe_free(sampler: *mut sys::llama_sampler) {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::cast_possible_truncation,
+#[expect(
     clippy::cast_precision_loss,
-    clippy::cast_sign_loss
+    clippy::cast_sign_loss,
+    reason = "test rows are short, and their indexes and values fit every type used"
 )]
 mod tests {
     use super::*;

@@ -2,6 +2,8 @@
 
 //! Observes exact admitted token bytes without assuming UTF-8.
 
+#![expect(clippy::print_stdout, reason = "this example prints its result")]
+
 use logit_loom::{
     ControlFlow, Digest, ObservedToken, Observer, ObserverError, ObserverSet, TokenId,
 };

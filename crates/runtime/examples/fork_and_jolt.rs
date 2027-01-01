@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .next()
         .ok_or("usage: fork_and_jolt MODEL.gguf PROMPT")?
         .into_string()
-        .map_err(|_| "prompt must be valid UTF-8")?;
+        .map_err(|_not_utf8| "prompt must be valid UTF-8")?;
     if arguments.next().is_some() {
         return Err("usage: fork_and_jolt MODEL.gguf PROMPT".into());
     }

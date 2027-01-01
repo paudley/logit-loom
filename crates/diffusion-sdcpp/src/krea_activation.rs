@@ -7,13 +7,13 @@ use std::{collections::HashMap, ffi::c_void, str::FromStr};
 use logit_loom_diffusion::{
     ActivationMechanicsAbsentV1, ActivationStatisticsV1, Digest, KreaActivationApplicationV1,
     KreaActivationBoundaryKindV1, KreaActivationBoundaryV1, KreaActivationCaptureReceiptV1,
-    KreaActivationCaptureRetentionV1, KreaActivationCleanupDispositionV1,
+    KreaActivationCaptureRetentionV1, KreaActivationCaptureV1, KreaActivationCleanupDispositionV1,
     KreaActivationElementTypeV1, KreaActivationInputKindV1, KreaActivationInputMeasurementV1,
-    KreaActivationInputSourceV1, KreaActivationLayoutV1, KreaActivationMeasurementsV1,
-    KreaActivationOperatorV1, KreaActivationPlanV1, KreaActivationReceiptV1,
-    KreaActivationSiteKindV1, KreaActivationSiteV1, KreaActivationTerminalV1,
-    KreaActivationTopologyV1, KreaCfgBranchV1, KreaTokenDomainKindV1, KreaTokenDomainV1,
-    KreaTokenSelectionV1, KreaVectorRepresentationV1, StepSelector,
+    KreaActivationInputSourceV1, KreaActivationInputV1, KreaActivationLayoutV1,
+    KreaActivationMeasurementsV1, KreaActivationOperationV1, KreaActivationOperatorV1,
+    KreaActivationPlanV1, KreaActivationReceiptV1, KreaActivationSiteKindV1, KreaActivationSiteV1,
+    KreaActivationTerminalV1, KreaActivationTopologyV1, KreaCfgBranchV1, KreaTokenDomainKindV1,
+    KreaTokenDomainV1, KreaTokenSelectionV1, KreaVectorRepresentationV1, StepSelector,
 };
 use logit_loom_executor::ExecutorState;
 
@@ -315,7 +315,7 @@ fn site_from_native(site: KreaSiteV6) -> Result<KreaActivationSiteV1> {
         "CFG branch",
     )?;
     let site = u16::try_from(site.site)
-        .map_err(|_| Error::Incompatible("native Krea site exceeds u16".to_owned()))?;
+        .map_err(|_out_of_range| Error::Incompatible("native Krea site exceeds u16".to_owned()))?;
     Ok(KreaActivationSiteV1 {
         site,
         kind,
@@ -359,7 +359,6 @@ struct ResidentInput {
 }
 
 impl InstalledKreaActivation {
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn install(
         runtime: &mut Sdcpp,
         topology: KreaActivationTopologyV1,
@@ -386,25 +385,7 @@ impl InstalledKreaActivation {
             .digest_for(&topology)
             .map_err(logit_loom_diffusion::Error::from)?;
         require_graph_capacity(&plan, &topology)?;
-        let mut supplied = HashMap::new();
-        for buffer in buffers {
-            if supplied.insert(buffer.input, buffer.bytes).is_some() {
-                return Err(Error::Invalid(format!(
-                    "Krea input {} was supplied twice",
-                    buffer.input
-                )));
-            }
-        }
-        let expected = plan
-            .inputs
-            .iter()
-            .filter(|input| matches!(input.source, KreaActivationInputSourceV1::Sealed { .. }))
-            .count();
-        if supplied.len() != expected {
-            return Err(Error::Invalid(
-                "sealed Krea input count differs from the plan".to_owned(),
-            ));
-        }
+        let mut supplied = sealed_buffers(&plan, buffers)?;
 
         let mut resident = HashMap::new();
         for input in &plan.inputs {
@@ -414,78 +395,7 @@ impl InstalledKreaActivation {
             let bytes = supplied.remove(&input.input).ok_or_else(|| {
                 Error::Invalid(format!("sealed Krea input {} is absent", input.input))
             })?;
-            input
-                .validate_bytes(bytes)
-                .map_err(logit_loom_diffusion::Error::from)?;
-            let values = decode_f32(bytes)?;
-            let (site, rows, representation) = match input.kind {
-                KreaActivationInputKindV1::Donor { site, tokens, .. } => {
-                    (site, tokens, ffi::KREA_DONOR_F32_ROWS_V6)
-                }
-                KreaActivationInputKindV1::VectorBank {
-                    site,
-                    rank,
-                    representation: KreaVectorRepresentationV1::F32Rows,
-                    ..
-                } => (site, u32::from(rank), ffi::KREA_VECTOR_F32_ROWS_V6),
-                KreaActivationInputKindV1::VectorBank {
-                    site,
-                    rank,
-                    representation: KreaVectorRepresentationV1::OrthonormalF32Rows,
-                    ..
-                } => (site, u32::from(rank), ffi::KREA_ORTHONORMAL_F32_ROWS_V6),
-            };
-            let native = KreaInputV6 {
-                abi_version: KREA_ACTIVATION_ABI_VERSION,
-                site: u32::from(site),
-                rows,
-                representation,
-                values: values.as_ptr(),
-                element_count: values.len(),
-            };
-            let mut description = KreaInputDescriptionV6::default();
-            // SAFETY: The decoded finite values stay live for the synchronous import.
-            let status = unsafe {
-                runtime.api.krea_import_input_v6(
-                    runtime.context.as_ptr(),
-                    &native,
-                    &mut description,
-                )
-            };
-            if let Err(error) = require_status(status, "Krea resident input import") {
-                release_imported(runtime, &resident)?;
-                return Err(error);
-            }
-            if description.abi_version != KREA_ACTIVATION_ABI_VERSION
-                || description.handle == KreaInputHandleV6::EMPTY
-                || description.site != u32::from(site)
-                || description.rows != rows
-                || description.representation != representation
-                || description.bytes != input.bytes().map_err(logit_loom_diffusion::Error::from)?
-                || description.host_to_device_transfers != 1
-                || description.host_to_device_bytes != description.bytes
-            {
-                // The new handle is included so an incompatible receipt cannot leak it.
-                resident.insert(
-                    input.input,
-                    ResidentInput {
-                        handle: description.handle,
-                        description,
-                    },
-                );
-                release_imported(runtime, &resident)?;
-                runtime.state = ExecutorState::Poisoned;
-                return Err(Error::Poisoned(
-                    "native Krea input placement attestation differs".to_owned(),
-                ));
-            }
-            resident.insert(
-                input.input,
-                ResidentInput {
-                    handle: description.handle,
-                    description,
-                },
-            );
+            import_input(runtime, &mut resident, input, bytes)?;
         }
         let device = runtime.native_receipt.backend.clone();
         Ok(Self {
@@ -533,7 +443,10 @@ impl InstalledKreaActivation {
         KreaCallbackState::new(&self.plan)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is an independently measured part of the receipt"
+    )]
     pub(crate) fn finish_job(
         &mut self,
         runtime_epoch: u64,
@@ -601,6 +514,116 @@ impl InstalledKreaActivation {
     pub(crate) fn release(self, runtime: &mut Sdcpp) -> Result<()> {
         release_imported(runtime, &self.resident)
     }
+}
+
+fn sealed_buffers<'a>(
+    plan: &KreaActivationPlanV1,
+    buffers: &[KreaActivationInputBuffer<'a>],
+) -> Result<HashMap<u16, &'a [u8]>> {
+    let mut supplied = HashMap::new();
+    for buffer in buffers {
+        if supplied.insert(buffer.input, buffer.bytes).is_some() {
+            return Err(Error::Invalid(format!(
+                "Krea input {} was supplied twice",
+                buffer.input
+            )));
+        }
+    }
+    let expected = plan
+        .inputs
+        .iter()
+        .filter(|input| matches!(input.source, KreaActivationInputSourceV1::Sealed { .. }))
+        .count();
+    if supplied.len() != expected {
+        return Err(Error::Invalid(
+            "sealed Krea input count differs from the plan".to_owned(),
+        ));
+    }
+
+    Ok(supplied)
+}
+
+fn input_layout(kind: &KreaActivationInputKindV1) -> (u16, u32, i32) {
+    match *kind {
+        KreaActivationInputKindV1::Donor { site, tokens, .. } => {
+            (site, tokens, ffi::KREA_DONOR_F32_ROWS_V6)
+        }
+        KreaActivationInputKindV1::VectorBank {
+            site,
+            rank,
+            representation: KreaVectorRepresentationV1::F32Rows,
+            ..
+        } => (site, u32::from(rank), ffi::KREA_VECTOR_F32_ROWS_V6),
+        KreaActivationInputKindV1::VectorBank {
+            site,
+            rank,
+            representation: KreaVectorRepresentationV1::OrthonormalF32Rows,
+            ..
+        } => (site, u32::from(rank), ffi::KREA_ORTHONORMAL_F32_ROWS_V6),
+    }
+}
+
+fn import_input(
+    runtime: &mut Sdcpp,
+    resident: &mut HashMap<u16, ResidentInput>,
+    input: &KreaActivationInputV1,
+    bytes: &[u8],
+) -> Result<()> {
+    input
+        .validate_bytes(bytes)
+        .map_err(logit_loom_diffusion::Error::from)?;
+    let values = decode_f32(bytes)?;
+    let (site, rows, representation) = input_layout(&input.kind);
+    let native = KreaInputV6 {
+        abi_version: KREA_ACTIVATION_ABI_VERSION,
+        site: u32::from(site),
+        rows,
+        representation,
+        values: values.as_ptr(),
+        element_count: values.len(),
+    };
+    let mut description = KreaInputDescriptionV6::default();
+    // SAFETY: The decoded finite values stay live for the synchronous import.
+    let status = unsafe {
+        runtime
+            .api
+            .krea_import_input_v6(runtime.context.as_ptr(), &native, &mut description)
+    };
+    if let Err(error) = require_status(status, "Krea resident input import") {
+        release_imported(runtime, resident)?;
+        return Err(error);
+    }
+    if description.abi_version != KREA_ACTIVATION_ABI_VERSION
+        || description.handle == KreaInputHandleV6::EMPTY
+        || description.site != u32::from(site)
+        || description.rows != rows
+        || description.representation != representation
+        || description.bytes != input.bytes().map_err(logit_loom_diffusion::Error::from)?
+        || description.host_to_device_transfers != 1
+        || description.host_to_device_bytes != description.bytes
+    {
+        // The new handle is included so an incompatible receipt cannot leak it.
+        resident.insert(
+            input.input,
+            ResidentInput {
+                handle: description.handle,
+                description,
+            },
+        );
+        release_imported(runtime, resident)?;
+        runtime.state = ExecutorState::Poisoned;
+        return Err(Error::Poisoned(
+            "native Krea input placement attestation differs".to_owned(),
+        ));
+    }
+    resident.insert(
+        input.input,
+        ResidentInput {
+            handle: description.handle,
+            description,
+        },
+    );
+    Ok(())
 }
 
 fn release_imported(runtime: &mut Sdcpp, resident: &HashMap<u16, ResidentInput>) -> Result<()> {
@@ -700,46 +723,7 @@ impl LoweredKreaActivation {
             .zip(&operation_ranges)
             .zip(&operation_steps)
             .map(|((operation, ranges), steps)| {
-                let input = inputs
-                    .get(&operation_input(&operation.operator))
-                    .ok_or_else(|| {
-                        Error::Invalid(
-                            "Krea operation input disappeared after validation".to_owned(),
-                        )
-                    })?;
-                let (input_source, resident_input, capture_input) = match input.source {
-                    KreaActivationInputSourceV1::Sealed { .. } => (
-                        ffi::KREA_RESIDENT_INPUT_V6,
-                        resident
-                            .get(&input.input)
-                            .ok_or_else(|| {
-                                Error::Invalid("sealed Krea input was not imported".to_owned())
-                            })?
-                            .handle,
-                        u32::MAX,
-                    ),
-                    KreaActivationInputSourceV1::Capture { capture } => (
-                        ffi::KREA_CAPTURE_INPUT_V6,
-                        KreaInputHandleV6::EMPTY,
-                        u32::from(capture),
-                    ),
-                };
-                let (operator, vector) = operator(&operation.operator);
-                Ok(KreaOperationV6 {
-                    operation_index: u32::from(operation.operation),
-                    site: u32::from(operation.site),
-                    tokens: token_selection(&operation.tokens, ranges),
-                    boundary: boundary_selection(&operation.boundary, steps),
-                    branch: branch(operation.branch),
-                    operation: operator,
-                    input_source,
-                    resident_input,
-                    capture_input,
-                    vector,
-                    strength: operation
-                        .strength()
-                        .map_err(logit_loom_diffusion::Error::from)?,
-                })
+                lower_operation(operation, &inputs, resident, ranges, steps)
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
@@ -751,6 +735,51 @@ impl LoweredKreaActivation {
             operations,
         })
     }
+}
+
+fn lower_operation(
+    operation: &KreaActivationOperationV1,
+    inputs: &HashMap<u16, &KreaActivationInputV1>,
+    resident: &HashMap<u16, ResidentInput>,
+    ranges: &[KreaTokenRangeV6],
+    steps: &[u32],
+) -> Result<KreaOperationV6> {
+    let input = inputs
+        .get(&operation_input(&operation.operator))
+        .ok_or_else(|| {
+            Error::Invalid("Krea operation input disappeared after validation".to_owned())
+        })?;
+    let (input_source, resident_input, capture_input) = match input.source {
+        KreaActivationInputSourceV1::Sealed { .. } => (
+            ffi::KREA_RESIDENT_INPUT_V6,
+            resident
+                .get(&input.input)
+                .ok_or_else(|| Error::Invalid("sealed Krea input was not imported".to_owned()))?
+                .handle,
+            u32::MAX,
+        ),
+        KreaActivationInputSourceV1::Capture { capture } => (
+            ffi::KREA_CAPTURE_INPUT_V6,
+            KreaInputHandleV6::EMPTY,
+            u32::from(capture),
+        ),
+    };
+    let (operator, vector) = operator(&operation.operator);
+    Ok(KreaOperationV6 {
+        operation_index: u32::from(operation.operation),
+        site: u32::from(operation.site),
+        tokens: token_selection(&operation.tokens, ranges),
+        boundary: boundary_selection(&operation.boundary, steps),
+        branch: branch(operation.branch),
+        operation: operator,
+        input_source,
+        resident_input,
+        capture_input,
+        vector,
+        strength: operation
+            .strength()
+            .map_err(logit_loom_diffusion::Error::from)?,
+    })
 }
 
 fn ranges(selection: &KreaTokenSelectionV1) -> Vec<KreaTokenRangeV6> {
@@ -933,8 +962,9 @@ impl KreaCallbackState {
                 "native Krea event was empty or non-finite".to_owned(),
             ));
         }
-        let index = u16::try_from(index)
-            .map_err(|_| Error::Callback("native Krea event index exceeds u16".to_owned()))?;
+        let index = u16::try_from(index).map_err(|_out_of_range| {
+            Error::Callback("native Krea event index exceeds u16".to_owned())
+        })?;
         match kind {
             ffi::KREA_CAPTURE_EVENT_V6 => {
                 let capture = self.captures.get_mut(&index).ok_or_else(|| {
@@ -948,7 +978,7 @@ impl KreaCallbackState {
                 capture.reached = reach;
                 capture.elements = capture
                     .elements
-                    .checked_add(u64::try_from(values.len()).map_err(|_| {
+                    .checked_add(u64::try_from(values.len()).map_err(|_out_of_range| {
                         Error::Callback("native Krea capture length exceeds u64".to_owned())
                     })?)
                     .ok_or_else(|| {
@@ -999,9 +1029,80 @@ impl KreaCallbackState {
         self.error.take()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    fn capture_receipt(
+        &self,
+        expected: &KreaActivationCaptureV1,
+        native: &KreaCaptureResultV6,
+    ) -> Result<KreaActivationCaptureReceiptV1> {
+        let accumulator = self
+            .captures
+            .get(&expected.capture)
+            .ok_or_else(|| Error::Poisoned("Krea capture accumulator disappeared".to_owned()))?;
+        if native.capture_index != u32::from(expected.capture)
+            || native.reached != accumulator.reached
+            || native.elements != accumulator.elements
+        {
+            return Err(Error::Poisoned(
+                "native Krea capture counts differ from callbacks".to_owned(),
+            ));
+        }
+        let reached = native.reached > 0;
+        Ok(KreaActivationCaptureReceiptV1 {
+            capture: expected.capture,
+            reached: native.reached,
+            elements: native.elements,
+            content: reached.then(|| accumulator.content.digest()),
+            statistics: if reached
+                && expected.retention == KreaActivationCaptureRetentionV1::Statistics
+            {
+                Some(accumulator.statistics.finish()?)
+            } else {
+                None
+            },
+            snapshot: if reached
+                && expected.retention == KreaActivationCaptureRetentionV1::DeviceSnapshot
+            {
+                Some(accumulator.snapshot.digest())
+            } else {
+                None
+            },
+        })
+    }
+
+    fn application_receipt(
+        &self,
+        expected: &KreaActivationOperationV1,
+        native: &KreaApplicationResultV6,
+    ) -> Result<KreaActivationApplicationV1> {
+        let accumulator = self
+            .applications
+            .get(&expected.operation)
+            .ok_or_else(|| Error::Poisoned("Krea operation accumulator disappeared".to_owned()))?;
+        if native.operation_index != u32::from(expected.operation)
+            || native.reached != accumulator.reached_before
+            || native.reached != accumulator.reached_after
+        {
+            return Err(Error::Poisoned(
+                "native Krea application counts differ from callbacks".to_owned(),
+            ));
+        }
+        let reached = native.reached > 0;
+        Ok(KreaActivationApplicationV1 {
+            operation: expected.operation,
+            reached: native.reached,
+            applied: native.applied,
+            unchanged: native.unchanged,
+            input: reached.then(|| accumulator.input.digest()),
+            output: reached.then(|| accumulator.output.digest()),
+        })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is an independently measured part of the receipt"
+    )]
     fn receipt(
-        self,
+        mut self,
         plan: &KreaActivationPlanV1,
         topology: &KreaActivationTopologyV1,
         plan_digest: Digest,
@@ -1010,7 +1111,7 @@ impl KreaCallbackState {
         native_captures: &[KreaCaptureResultV6],
         native_applications: &[KreaApplicationResultV6],
     ) -> Result<KreaActivationReceiptV1> {
-        if let Some(error) = self.error {
+        if let Some(error) = self.error.take() {
             return Err(Error::Callback(error));
         }
         if native_captures.len() != plan.captures.len()
@@ -1024,67 +1125,13 @@ impl KreaCallbackState {
             .captures
             .iter()
             .zip(native_captures)
-            .map(|(expected, native)| {
-                let accumulator = self.captures.get(&expected.capture).ok_or_else(|| {
-                    Error::Poisoned("Krea capture accumulator disappeared".to_owned())
-                })?;
-                if native.capture_index != u32::from(expected.capture)
-                    || native.reached != accumulator.reached
-                    || native.elements != accumulator.elements
-                {
-                    return Err(Error::Poisoned(
-                        "native Krea capture counts differ from callbacks".to_owned(),
-                    ));
-                }
-                let reached = native.reached > 0;
-                Ok(KreaActivationCaptureReceiptV1 {
-                    capture: expected.capture,
-                    reached: native.reached,
-                    elements: native.elements,
-                    content: reached.then(|| accumulator.content.digest()),
-                    statistics: if reached
-                        && expected.retention == KreaActivationCaptureRetentionV1::Statistics
-                    {
-                        Some(accumulator.statistics.finish()?)
-                    } else {
-                        None
-                    },
-                    snapshot: if reached
-                        && expected.retention == KreaActivationCaptureRetentionV1::DeviceSnapshot
-                    {
-                        Some(accumulator.snapshot.digest())
-                    } else {
-                        None
-                    },
-                })
-            })
+            .map(|(expected, native)| self.capture_receipt(expected, native))
             .collect::<Result<Vec<_>>>()?;
         let applications = plan
             .operations
             .iter()
             .zip(native_applications)
-            .map(|(expected, native)| {
-                let accumulator = self.applications.get(&expected.operation).ok_or_else(|| {
-                    Error::Poisoned("Krea operation accumulator disappeared".to_owned())
-                })?;
-                if native.operation_index != u32::from(expected.operation)
-                    || native.reached != accumulator.reached_before
-                    || native.reached != accumulator.reached_after
-                {
-                    return Err(Error::Poisoned(
-                        "native Krea application counts differ from callbacks".to_owned(),
-                    ));
-                }
-                let reached = native.reached > 0;
-                Ok(KreaActivationApplicationV1 {
-                    operation: expected.operation,
-                    reached: native.reached,
-                    applied: native.applied,
-                    unchanged: native.unchanged,
-                    input: reached.then(|| accumulator.input.digest()),
-                    output: reached.then(|| accumulator.output.digest()),
-                })
-            })
+            .map(|(expected, native)| self.application_receipt(expected, native))
             .collect::<Result<Vec<_>>>()?;
         let receipt = KreaActivationReceiptV1 {
             plan: plan_digest,
@@ -1186,9 +1233,13 @@ impl StreamDigest {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the hasher always prints the form that the digest parser accepts"
+    )]
     fn digest(&self) -> Digest {
         Digest::from_str(self.hasher.clone().finalize().to_hex().as_str())
-            .expect("BLAKE3 emits one canonical lowercase digest")
+            .expect("INVARIANT: BLAKE3 emits one canonical lowercase digest")
     }
 }
 
@@ -1226,7 +1277,11 @@ impl StatisticsAccumulator {
         Ok(())
     }
 
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        reason = "statistics accumulate in f64 and are recorded as f32"
+    )]
     fn finish(&self) -> Result<ActivationStatisticsV1> {
         if self.elements == 0 {
             return Err(Error::Poisoned(
@@ -1258,7 +1313,7 @@ fn decode_f32(bytes: &[u8]) -> Result<Vec<f32>> {
     let mut values = Vec::new();
     values
         .try_reserve_exact(bytes.len() / 4)
-        .map_err(|_| Error::Allocation {
+        .map_err(|_refused| Error::Allocation {
             what: "Krea input values",
             bytes: bytes.len() as u64,
         })?;
@@ -1369,7 +1424,7 @@ mod tests {
             step_count: 1,
             inputs: vec![input],
             captures: Vec::new(),
-            operations: vec![logit_loom_diffusion::KreaActivationOperationV1 {
+            operations: vec![KreaActivationOperationV1 {
                 operation: 0,
                 site: 0,
                 tokens: KreaTokenSelectionV1::Ranges {
@@ -1425,38 +1480,27 @@ mod tests {
         }
     }
 
+    fn deliver_application(callback: &mut KreaCallbackState, values: &[f32]) {
+        let callback_pointer = std::ptr::from_mut(callback).cast::<c_void>();
+        for event in [
+            ffi::KREA_APPLICATION_BEFORE_EVENT_V6,
+            ffi::KREA_APPLICATION_AFTER_EVENT_V6,
+        ] {
+            // SAFETY: The callback state and the finite value slice are live
+            // for each synchronous invocation.
+            let flow = unsafe {
+                krea_event_callback(event, 0, 1, values.as_ptr(), values.len(), callback_pointer)
+            };
+            assert_eq!(flow, ffi::CALLBACK_CONTINUE);
+        }
+    }
+
     #[test]
     fn callback_receipt_binds_native_counts_and_resource_peaks() {
         let mut installed = installed();
         let mut callback = installed.callback_state();
         let values = [3.0_f32, 4.0];
-        let callback_pointer = (&raw mut callback).cast::<c_void>();
-        // SAFETY: Both the callback state and finite value slice are live for
-        // each synchronous invocation.
-        unsafe {
-            assert_eq!(
-                krea_event_callback(
-                    ffi::KREA_APPLICATION_BEFORE_EVENT_V6,
-                    0,
-                    1,
-                    values.as_ptr(),
-                    values.len(),
-                    callback_pointer,
-                ),
-                ffi::CALLBACK_CONTINUE
-            );
-            assert_eq!(
-                krea_event_callback(
-                    ffi::KREA_APPLICATION_AFTER_EVENT_V6,
-                    0,
-                    1,
-                    values.as_ptr(),
-                    values.len(),
-                    callback_pointer,
-                ),
-                ffi::CALLBACK_CONTINUE
-            );
-        }
+        deliver_application(&mut callback, &values);
         let execution = installed
             .finish_job(
                 7,
@@ -1483,33 +1527,7 @@ mod tests {
         assert_eq!(execution.measurements.inputs[0].host_to_device_transfers, 1);
 
         let mut callback = installed.callback_state();
-        let callback_pointer = (&raw mut callback).cast::<c_void>();
-        // SAFETY: The same resident input is exercised by a second complete
-        // synchronous job without performing another import.
-        unsafe {
-            assert_eq!(
-                krea_event_callback(
-                    ffi::KREA_APPLICATION_BEFORE_EVENT_V6,
-                    0,
-                    1,
-                    values.as_ptr(),
-                    values.len(),
-                    callback_pointer,
-                ),
-                ffi::CALLBACK_CONTINUE
-            );
-            assert_eq!(
-                krea_event_callback(
-                    ffi::KREA_APPLICATION_AFTER_EVENT_V6,
-                    0,
-                    1,
-                    values.as_ptr(),
-                    values.len(),
-                    callback_pointer,
-                ),
-                ffi::CALLBACK_CONTINUE
-            );
-        }
+        deliver_application(&mut callback, &values);
         let reused = installed
             .finish_job(
                 7,

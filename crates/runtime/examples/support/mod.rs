@@ -2,6 +2,8 @@
 
 //! Shared, serializable evidence records for model-backed examples.
 
+#![expect(clippy::disallowed_methods, reason = "this example prints its result")]
+
 use std::io::{self, Write as _};
 
 use logit_loom_runtime::{

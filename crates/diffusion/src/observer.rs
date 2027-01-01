@@ -121,7 +121,7 @@ impl ObserverSet {
     pub fn observe(&mut self, context: &StepContext, state: &[f32]) -> Result<ControlFlow> {
         self.validate_call(context, state)?;
         let elements = u64::try_from(state.len())
-            .map_err(|_| Error::Incompatible("state length exceeds u64".to_owned()))?;
+            .map_err(|_out_of_range| Error::Incompatible("state length exceeds u64".to_owned()))?;
         let mut control = ControlFlow::Continue;
         for index in 0..self.observers.len() {
             let outcome = catch_unwind(AssertUnwindSafe(|| {
@@ -166,8 +166,9 @@ impl ObserverSet {
                 "observer step plan, shape, dtype, layout, or device differs".to_owned(),
             ));
         }
-        let expected = usize::try_from(self.tensor.elements()?)
-            .map_err(|_| Error::Incompatible("tensor element count exceeds usize".to_owned()))?;
+        let expected = usize::try_from(self.tensor.elements()?).map_err(|_out_of_range| {
+            Error::Incompatible("tensor element count exceeds usize".to_owned())
+        })?;
         if state.len() != expected {
             return Err(Error::Incompatible(format!(
                 "observer state contains {} elements; expected {expected}",
@@ -298,7 +299,7 @@ mod tests {
         let continue_ = |_state: &[f32]| Ok(ControlFlow::Continue);
         let mut observers = ObserverSet::new(
             plan.digest().unwrap(),
-            plan.tensor.clone(),
+            plan.tensor,
             1,
             vec![
                 Box::new(observer(order.clone(), "stop", stop)),
@@ -339,7 +340,7 @@ mod tests {
             |_state: &[f32]| -> std::result::Result<ControlFlow, String> { panic!("contained") };
         let mut observers = ObserverSet::new(
             plan.digest().unwrap(),
-            plan.tensor.clone(),
+            plan.tensor,
             1,
             vec![Box::new(observer(order, "panic", panic_observer))],
         )
@@ -360,7 +361,7 @@ mod tests {
         let continue_ = |_state: &[f32]| Ok(ControlFlow::Continue);
         let mut observers = ObserverSet::new(
             plan.digest().unwrap(),
-            plan.tensor.clone(),
+            plan.tensor,
             1,
             vec![Box::new(observer(order, "observe", continue_))],
         )

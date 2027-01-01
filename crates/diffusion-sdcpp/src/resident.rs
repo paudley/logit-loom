@@ -355,7 +355,6 @@ impl<B: ResidentImageProgramBackend> ResidentImageProgramDriver<B> {
     /// Returns an error for a foreign continuation, uncertain cleanup,
     /// reconstruction failure, invalid backend evidence, or an output that
     /// cannot be atomically published.
-    #[allow(clippy::too_many_lines)]
     pub fn execute_checkpointed(
         &mut self,
         plan: &ImageProgramPlanV1,
@@ -379,72 +378,118 @@ impl<B: ResidentImageProgramBackend> ResidentImageProgramDriver<B> {
                 .map(CheckpointedResidentImageProgramExecution::Terminal);
         }
 
-        let imported = match self.backend.begin_program(plan, inputs) {
-            Ok(imported) => imported,
-            Err(error) if error.disposition() == FailureDisposition::Rejected => {
-                return Err(error);
-            }
-            Err(error) => {
-                self.backend.poison();
-                return Err(Error::Poisoned(format!(
-                    "resident program arena initialization was uncertain: {error}"
-                )));
-            }
-        };
+        let imported = self.begin(plan, inputs)?;
         let liveness = plan.liveness().map_err(logit_loom_diffusion::Error::from)?;
-        let (mut state, next_stage, mut stage_checkpoint) = match continuation {
-            Some(continuation) => {
-                let expected_plan = plan.digest().map_err(logit_loom_diffusion::Error::from)?;
-                if continuation.state.plan != expected_plan
-                    || continuation.state.backend != backend
-                    || usize::from(continuation.next_stage) > plan.stages.len()
-                    || continuation.state.stages.len() != usize::from(continuation.next_stage)
-                    || (continuation.stage_checkpoint.is_some()
-                        && usize::from(continuation.next_stage) == plan.stages.len())
-                {
-                    self.backend.poison();
-                    return Err(Error::Poisoned(
-                        "resident program continuation identity or cursor differs".to_owned(),
-                    ));
-                }
-                let mut state = continuation.state;
-                state.runtime_epoch = runtime_epoch;
-                if let Err(error) = self.restore_continuation(
-                    plan,
-                    &liveness.releases,
-                    continuation.next_stage,
-                    &state,
-                    continuation.values,
-                    imported,
-                ) {
-                    self.backend.poison();
-                    return Err(Error::Poisoned(format!(
-                        "resident program continuation reconstruction was uncertain: {error}"
-                    )));
-                }
-                (
-                    state,
-                    continuation.next_stage,
-                    continuation.stage_checkpoint,
-                )
-            }
-            None => (
-                DriverState::new(plan, backend, runtime_epoch, imported)?,
-                0,
-                None,
-            ),
+        let cursor = match continuation {
+            Some(continuation) => self.resume(
+                plan,
+                &liveness.releases,
+                &backend,
+                runtime_epoch,
+                continuation,
+                imported,
+            )?,
+            None => ProgramCursor {
+                state: DriverState::new(plan, backend, runtime_epoch, imported)?,
+                next_stage: 0,
+                stage_checkpoint: None,
+            },
         };
 
         if suspension.is_suspension_requested() {
             return self.suspend_program(
                 plan,
                 &liveness.releases,
-                state,
-                next_stage,
-                stage_checkpoint,
+                cursor.state,
+                cursor.next_stage,
+                cursor.stage_checkpoint,
             );
         }
 
+        let state =
+            match self.run_stages(plan, &liveness.releases, cursor, cancellation, suspension)? {
+                std::ops::ControlFlow::Continue(state) => state,
+                std::ops::ControlFlow::Break(execution) => return Ok(execution),
+            };
+        self.publish(plan, inputs, outputs, &liveness.releases, state)
+            .map(Box::new)
+            .map(CheckpointedResidentImageProgramExecution::Terminal)
+    }
+
+    fn begin(
+        &mut self,
+        plan: &ImageProgramPlanV1,
+        inputs: &[InputBuffer<'_>],
+    ) -> Result<Vec<ImageProgramValueMeasurementV1>> {
+        match self.backend.begin_program(plan, inputs) {
+            Ok(imported) => Ok(imported),
+            Err(error) if error.disposition() == FailureDisposition::Rejected => Err(error),
+            Err(error) => {
+                self.backend.poison();
+                Err(Error::Poisoned(format!(
+                    "resident program arena initialization was uncertain: {error}"
+                )))
+            }
+        }
+    }
+
+    fn resume(
+        &mut self,
+        plan: &ImageProgramPlanV1,
+        releases: &[logit_loom_diffusion::ImageProgramReleaseV1],
+        backend: &Digest,
+        runtime_epoch: u64,
+        continuation: ResidentImageProgramContinuation<B::StageCheckpoint, B::ValueCheckpoint>,
+        imported: Vec<ImageProgramValueMeasurementV1>,
+    ) -> Result<ProgramCursor<B::StageCheckpoint>> {
+        let expected_plan = plan.digest().map_err(logit_loom_diffusion::Error::from)?;
+        if continuation.state.plan != expected_plan
+            || continuation.state.backend != *backend
+            || usize::from(continuation.next_stage) > plan.stages.len()
+            || continuation.state.stages.len() != usize::from(continuation.next_stage)
+            || (continuation.stage_checkpoint.is_some()
+                && usize::from(continuation.next_stage) == plan.stages.len())
+        {
+            self.backend.poison();
+            return Err(Error::Poisoned(
+                "resident program continuation identity or cursor differs".to_owned(),
+            ));
+        }
+        let mut state = continuation.state;
+        state.runtime_epoch = runtime_epoch;
+        if let Err(error) = self.restore_continuation(
+            plan,
+            releases,
+            continuation.next_stage,
+            &state,
+            continuation.values,
+            imported,
+        ) {
+            self.backend.poison();
+            return Err(Error::Poisoned(format!(
+                "resident program continuation reconstruction was uncertain: {error}"
+            )));
+        }
+        Ok(ProgramCursor {
+            state,
+            next_stage: continuation.next_stage,
+            stage_checkpoint: continuation.stage_checkpoint,
+        })
+    }
+
+    fn run_stages(
+        &mut self,
+        plan: &ImageProgramPlanV1,
+        releases: &[logit_loom_diffusion::ImageProgramReleaseV1],
+        cursor: ProgramCursor<B::StageCheckpoint>,
+        cancellation: &dyn CancellationProbe,
+        suspension: &dyn CheckpointSuspensionProbe,
+    ) -> Result<StageLoopEnd<B::StageCheckpoint, B::ValueCheckpoint>> {
+        let ProgramCursor {
+            mut state,
+            next_stage,
+            mut stage_checkpoint,
+        } = cursor;
         for stage in plan.stages.iter().skip(usize::from(next_stage)) {
             let stage_index = stage.stage;
             let resume = if stage_index == next_stage {
@@ -458,12 +503,8 @@ impl<B: ResidentImageProgramBackend> ResidentImageProgramDriver<B> {
             {
                 Ok(ResidentProgramStageTerminal::Completed(completed)) => {
                     state.push_completed(plan, completed)?;
-                    if let Err(error) =
-                        release_after(&mut self.backend, &liveness.releases, Some(stage_index))
-                    {
-                        self.backend.poison();
-                        return Err(error);
-                    }
+                    release_after(&mut self.backend, releases, Some(stage_index))
+                        .inspect_err(|_error| self.backend.poison())?;
                     if cancellation.is_cancelled() {
                         return self
                             .finish_terminal(
@@ -471,8 +512,7 @@ impl<B: ResidentImageProgramBackend> ResidentImageProgramDriver<B> {
                                 state,
                                 ImageProgramTerminalV1::CancelledAfterStage { stage: stage_index },
                             )
-                            .map(Box::new)
-                            .map(CheckpointedResidentImageProgramExecution::Terminal);
+                            .map(stopped);
                     }
                     let following = stage_index.checked_add(1).ok_or_else(|| {
                         Error::Poisoned("resident program stage cursor overflowed".to_owned())
@@ -480,13 +520,9 @@ impl<B: ResidentImageProgramBackend> ResidentImageProgramDriver<B> {
                     if suspension.is_suspension_requested()
                         && usize::from(following) < plan.stages.len()
                     {
-                        return self.suspend_program(
-                            plan,
-                            &liveness.releases,
-                            state,
-                            following,
-                            None,
-                        );
+                        return self
+                            .suspend_program(plan, releases, state, following, None)
+                            .map(std::ops::ControlFlow::Break);
                     }
                 }
                 Ok(ResidentProgramStageTerminal::CancelledAfterStep { step }) => {
@@ -499,27 +535,19 @@ impl<B: ResidentImageProgramBackend> ResidentImageProgramDriver<B> {
                                 step,
                             },
                         )
-                        .map(Box::new)
-                        .map(CheckpointedResidentImageProgramExecution::Terminal);
+                        .map(stopped);
                 }
                 Ok(ResidentProgramStageTerminal::SuspendedAfterStep { checkpoint, .. }) => {
-                    return self.suspend_program(
-                        plan,
-                        &liveness.releases,
-                        state,
-                        stage_index,
-                        Some(checkpoint),
-                    );
+                    return self
+                        .suspend_program(plan, releases, state, stage_index, Some(checkpoint))
+                        .map(std::ops::ControlFlow::Break);
                 }
                 Err(error) if error.disposition() == FailureDisposition::Rejected => {
                     let terminal = ImageProgramTerminalV1::FailedAtStage {
                         stage: stage_index,
                         failure: error.to_string(),
                     };
-                    return self
-                        .finish_terminal(plan, state, terminal)
-                        .map(Box::new)
-                        .map(CheckpointedResidentImageProgramExecution::Terminal);
+                    return self.finish_terminal(plan, state, terminal).map(stopped);
                 }
                 Err(error) => {
                     self.backend.poison();
@@ -529,7 +557,17 @@ impl<B: ResidentImageProgramBackend> ResidentImageProgramDriver<B> {
                 }
             }
         }
+        Ok(std::ops::ControlFlow::Continue(state))
+    }
 
+    fn publish(
+        &mut self,
+        plan: &ImageProgramPlanV1,
+        inputs: &[InputBuffer<'_>],
+        outputs: &mut [OutputBuffer<'_>],
+        releases: &[logit_loom_diffusion::ImageProgramReleaseV1],
+        mut state: DriverState,
+    ) -> Result<ResidentImageProgramExecution> {
         let initialized = match self.materialize_outputs(plan, inputs, outputs, &state) {
             Ok(initialized) => initialized,
             Err(error) => {
@@ -542,7 +580,7 @@ impl<B: ResidentImageProgramBackend> ResidentImageProgramDriver<B> {
                 return Err(error);
             }
         };
-        if let Err(error) = release_after(&mut self.backend, &liveness.releases, None) {
+        if let Err(error) = release_after(&mut self.backend, releases, None) {
             self.backend.poison();
             return Err(error);
         }
@@ -557,8 +595,6 @@ impl<B: ResidentImageProgramBackend> ResidentImageProgramDriver<B> {
         };
         state.finish(finish);
         complete_outputs(plan, outputs, initialized, state)
-            .map(Box::new)
-            .map(CheckpointedResidentImageProgramExecution::Terminal)
     }
 
     fn restore_continuation(
@@ -740,8 +776,9 @@ impl<B: ResidentImageProgramBackend> ResidentImageProgramDriver<B> {
                             "program output value {value} content differs from its stage receipt"
                         )));
                     }
-                    let length = u64::try_from(bytes.len())
-                        .map_err(|_| Error::Output("program output exceeds u64".to_owned()))?;
+                    let length = u64::try_from(bytes.len()).map_err(|_out_of_range| {
+                        Error::Output("program output exceeds u64".to_owned())
+                    })?;
                     if length > route.buffer.byte_length {
                         return Err(Error::Output(format!(
                             "program output route {} exceeds its allocation",
@@ -773,6 +810,25 @@ impl<B: ResidentImageProgramBackend> ResidentImageProgramDriver<B> {
         }
         state.outcome(plan, terminal, Vec::new())
     }
+}
+
+struct ProgramCursor<C> {
+    state: DriverState,
+    next_stage: u16,
+    stage_checkpoint: Option<C>,
+}
+
+/// The driver state after every stage, or the execution that ended them early.
+type StageLoopEnd<C, V> =
+    std::ops::ControlFlow<CheckpointedResidentImageProgramExecution<C, V>, DriverState>;
+
+/// Ends the stage loop with one terminal execution.
+fn stopped<C, V, S>(
+    execution: ResidentImageProgramExecution,
+) -> std::ops::ControlFlow<CheckpointedResidentImageProgramExecution<C, V>, S> {
+    std::ops::ControlFlow::Break(CheckpointedResidentImageProgramExecution::Terminal(
+        Box::new(execution),
+    ))
 }
 
 #[derive(Debug)]
@@ -892,8 +948,9 @@ impl DriverState {
         terminal: ImageProgramTerminalV1,
         outputs: Vec<ImageProgramOutputReceiptV1>,
     ) -> Result<ResidentImageProgramExecution> {
-        let completed_stages = u16::try_from(self.stages.len())
-            .map_err(|_| Error::Incompatible("completed stage count exceeds u16".to_owned()))?;
+        let completed_stages = u16::try_from(self.stages.len()).map_err(|_out_of_range| {
+            Error::Incompatible("completed stage count exceeds u16".to_owned())
+        })?;
         let receipt = ImageProgramReceiptV1 {
             plan: self.plan.clone(),
             backend: self.backend.clone(),
@@ -1122,8 +1179,9 @@ fn complete_outputs(
                 route: route.route,
                 allocation: route.buffer.identity.clone(),
                 content: Some(content),
-                bytes_written: u64::try_from(*written)
-                    .map_err(|_| Error::Output("program output exceeds u64".to_owned()))?,
+                bytes_written: u64::try_from(*written).map_err(|_out_of_range| {
+                    Error::Output("program output exceeds u64".to_owned())
+                })?,
             });
         } else {
             state.outputs.push(ImageProgramOutputReceiptV1 {
@@ -1171,8 +1229,9 @@ fn converge_receipt_bytes(
     receipt_route: usize,
 ) -> Result<Vec<u8>> {
     for _ in 0..8 {
-        let completed_stages = u16::try_from(state.stages.len())
-            .map_err(|_| Error::Incompatible("completed stage count exceeds u16".to_owned()))?;
+        let completed_stages = u16::try_from(state.stages.len()).map_err(|_out_of_range| {
+            Error::Incompatible("completed stage count exceeds u16".to_owned())
+        })?;
         let receipt = ImageProgramReceiptV1 {
             plan: state.plan.clone(),
             backend: state.backend.clone(),
@@ -1188,8 +1247,9 @@ fn converge_receipt_bytes(
         let bytes = serde_json::to_vec(&receipt).map_err(|error| {
             Error::Output(format!("program receipt serialization failed: {error}"))
         })?;
-        let length = u64::try_from(bytes.len())
-            .map_err(|_| Error::Output("program receipt length exceeds u64".to_owned()))?;
+        let length = u64::try_from(bytes.len()).map_err(|_out_of_range| {
+            Error::Output("program receipt length exceeds u64".to_owned())
+        })?;
         if state.outputs[receipt_route].bytes_written == length {
             receipt
                 .validate_for(plan)
@@ -1284,7 +1344,7 @@ mod tests {
 
         fn insert_value(&mut self, value: u16, bytes: Vec<u8>) -> Result<()> {
             let byte_length = u64::try_from(bytes.len())
-                .map_err(|_| Error::Native("fake value exceeds u64".to_owned()))?;
+                .map_err(|_out_of_range| Error::Native("fake value exceeds u64".to_owned()))?;
             if self.values.insert(value, bytes).is_some() {
                 return Err(Error::Incompatible(format!(
                     "fake arena value {value} was produced twice"
@@ -1425,8 +1485,9 @@ mod tests {
                 receipts.push(ImageProgramValueReceiptV1 {
                     value,
                     content: image_program_value_content(&bytes),
-                    bytes: u64::try_from(bytes.len())
-                        .map_err(|_| Error::Native("fake output exceeds u64".to_owned()))?,
+                    bytes: u64::try_from(bytes.len()).map_err(|_out_of_range| {
+                        Error::Native("fake output exceeds u64".to_owned())
+                    })?,
                 });
                 measurements.push(Self::measurement(value));
                 self.insert_value(value, bytes)?;
@@ -1441,23 +1502,6 @@ mod tests {
             {
                 suspended.store(true, Ordering::Release);
             }
-            let observations = match &stage.operation {
-                ImageProgramStageOperationV1::Native { plan } => plan
-                    .observations
-                    .iter()
-                    .enumerate()
-                    .map(|(index, _)| {
-                        Digest::of_bytes(
-                            "fake-resident-observation",
-                            &[
-                                u8::try_from(stage.stage).unwrap_or(u8::MAX),
-                                u8::try_from(index).unwrap_or(u8::MAX),
-                            ],
-                        )
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            };
             Ok(ResidentProgramStageTerminal::Completed(
                 ResidentProgramCompletedStage {
                     receipt: ImageProgramStageReceiptV1 {
@@ -1467,7 +1511,7 @@ mod tests {
                             .digest()
                             .map_err(logit_loom_diffusion::Error::from)?,
                         outputs: receipts,
-                        observations,
+                        observations: fake_observations(stage),
                     },
                     model_block_applications: Vec::new(),
                     wall_time_ns: u64::from(stage.stage) + 10,
@@ -1484,7 +1528,7 @@ mod tests {
         ) -> Result<ResidentProgramValueCheckpoint<Self::ValueCheckpoint>> {
             let bytes = self.value(value)?.to_vec();
             let resident_bytes = u64::try_from(bytes.len())
-                .map_err(|_| Error::Output("fake checkpoint exceeds u64".to_owned()))?;
+                .map_err(|_out_of_range| Error::Output("fake checkpoint exceeds u64".to_owned()))?;
             if resident_bytes
                 > plan.values[usize::from(value)]
                     .spec
@@ -1537,13 +1581,12 @@ mod tests {
             let bytes = self.values.remove(&value).ok_or_else(|| {
                 Error::Invalid(format!("fake value {value} was already released"))
             })?;
-            self.live_bytes = self
-                .live_bytes
-                .checked_sub(
-                    u64::try_from(bytes.len())
-                        .map_err(|_| Error::Native("fake value exceeds u64".to_owned()))?,
-                )
-                .ok_or_else(|| Error::Native("fake live bytes underflowed".to_owned()))?;
+            self.live_bytes =
+                self.live_bytes
+                    .checked_sub(u64::try_from(bytes.len()).map_err(|_out_of_range| {
+                        Error::Native("fake value exceeds u64".to_owned())
+                    })?)
+                    .ok_or_else(|| Error::Native("fake live bytes underflowed".to_owned()))?;
             self.released.push(value);
             Ok(())
         }
@@ -1615,6 +1658,30 @@ mod tests {
         .unwrap()
     }
 
+    fn fake_observations(stage: &ImageProgramStageV1) -> Vec<Digest> {
+        match &stage.operation {
+            ImageProgramStageOperationV1::Native { plan } => plan
+                .observations
+                .iter()
+                .enumerate()
+                .map(|(index, _)| {
+                    Digest::of_bytes(
+                        "fake-resident-observation",
+                        &[
+                            u8::try_from(stage.stage).unwrap_or(u8::MAX),
+                            u8::try_from(index).unwrap_or(u8::MAX),
+                        ],
+                    )
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the fixture states every field of one plan"
+    )]
     fn blend_plan(two_stages: bool) -> ImageProgramPlanV1 {
         let mut values = vec![
             ImageProgramValueV1 {
@@ -1796,7 +1863,7 @@ mod tests {
             spec.maximum_bytes()
                 .map_err(logit_loom_diffusion::Error::from)?,
         )
-        .map_err(|_| Error::Native("fake value size exceeds usize".to_owned()))?;
+        .map_err(|_out_of_range| Error::Native("fake value size exceeds usize".to_owned()))?;
         let length = match spec {
             ImageProgramValueSpecV1::Utf8 { .. }
             | ImageProgramValueSpecV1::Checkpoint { .. }

@@ -45,8 +45,9 @@ impl CacheConfig {
             }
             return Ok(());
         }
-        let width = usize::try_from(self.sketch_width)
-            .map_err(|_| TokenizationError::Invalid("cache sketch width overflowed".to_owned()))?;
+        let width = usize::try_from(self.sketch_width).map_err(|_out_of_range| {
+            TokenizationError::Invalid("cache sketch width overflowed".to_owned())
+        })?;
         if self.maximum_bytes == 0
             || self.maximum_span_bytes == 0
             || self.admission_frequency == 0
@@ -176,6 +177,12 @@ pub struct SpanCache {
     stats: CacheStats,
 }
 
+impl std::fmt::Debug for SpanCache {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("SpanCache").finish_non_exhaustive()
+    }
+}
+
 impl SpanCache {
     /// Creates one empty cache.
     ///
@@ -273,8 +280,10 @@ impl SpanCache {
         if self.entries.contains_key(&key) {
             return Ok(CacheDisposition::AlreadyResident);
         }
-        let span_limit = usize::try_from(self.config.maximum_span_bytes)
-            .map_err(|_| TokenizationError::Invalid("cache span bound overflowed".to_owned()))?;
+        let span_limit =
+            usize::try_from(self.config.maximum_span_bytes).map_err(|_out_of_range| {
+                TokenizationError::Invalid("cache span bound overflowed".to_owned())
+            })?;
         let projection_bytes = projection.bytes().ok_or_else(|| {
             TokenizationError::Invalid("cache projection byte size overflowed".to_owned())
         })?;
@@ -291,8 +300,10 @@ impl SpanCache {
             self.stats.bypasses = self.stats.bypasses.saturating_add(1);
             return Ok(CacheDisposition::FrequencyBypass);
         }
-        let maximum_entries = usize::try_from(self.config.maximum_entries)
-            .map_err(|_| TokenizationError::Invalid("cache entry bound overflowed".to_owned()))?;
+        let maximum_entries =
+            usize::try_from(self.config.maximum_entries).map_err(|_out_of_range| {
+                TokenizationError::Invalid("cache entry bound overflowed".to_owned())
+            })?;
         while self.entries.len() >= maximum_entries
             || self
                 .resident_bytes
@@ -344,10 +355,11 @@ impl SpanCache {
         source: &[u8],
         offsets: bool,
     ) -> Result<CacheKey, TokenizationError> {
-        let source_length = u32::try_from(source.len()).map_err(|_| TokenizationError::Bound {
-            field: "cache source bytes",
-            limit: u32::MAX as usize,
-        })?;
+        let source_length =
+            u32::try_from(source.len()).map_err(|_out_of_range| TokenizationError::Bound {
+                field: "cache source bytes",
+                limit: u32::MAX as usize,
+            })?;
         Ok(CacheKey {
             identity: *blake3::hash(identity.as_str().as_bytes()).as_bytes(),
             policy: *blake3::hash(policy.as_str().as_bytes()).as_bytes(),
@@ -412,12 +424,16 @@ impl Drop for SpanCache {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "zero is inside the identifier range that the constructor checks"
+)]
 fn clear_entry(entry: &mut CacheEntry) {
     entry.source.fill(0);
     entry
         .projection
         .tokens
-        .fill(TokenId::new(0).expect("zero token is valid"));
+        .fill(TokenId::new(0).expect("INVARIANT: zero is a token identifier"));
     if let Some(offsets) = &mut entry.projection.offsets {
         offsets.fill((0, 0));
     }

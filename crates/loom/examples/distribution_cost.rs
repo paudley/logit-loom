@@ -2,6 +2,8 @@
 
 //! Times `TokenDistribution::measure` on a Qwen3.6-sized vocabulary row.
 
+#![expect(clippy::print_stdout, reason = "this example prints its result")]
+
 use std::time::Instant;
 
 use logit_loom::{TokenDistribution, TokenId};

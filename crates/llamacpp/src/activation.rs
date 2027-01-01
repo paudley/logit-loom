@@ -17,8 +17,8 @@ use logit_loom::{
     ActivationInvocationRowV1, ActivationOperatorV1, ActivationPhaseV1, ActivationProgramReceiptV1,
     ActivationProgramV1, ActivationTelemetryDispositionV1, ActivationVectorBankV1,
     ActivationVectorNormalizationV1, Digest, MAX_ACTIVATION_INVOCATION_RECEIPTS,
-    SpeculationTelemetryResolutionV1, TextTensorElementTypeV1, TextTensorSiteV1,
-    activation_f32_row_identity,
+    SpeculationTelemetryResolutionV1, TextModelTopologyV1, TextTensorElementTypeV1,
+    TextTensorSiteV1, activation_f32_row_identity,
 };
 
 use crate::{Error, Model};
@@ -105,7 +105,7 @@ impl LlamaCppTensorProfile {
 /// Validated activation program, vector banks, captures, and graph profile.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActivationConfiguration {
-    topology: logit_loom::TextModelTopologyV1,
+    topology: TextModelTopologyV1,
     program: ActivationProgramV1,
     program_identity: Digest,
     captures: Vec<(Digest, ActivationCapturePlanV1)>,
@@ -139,18 +139,7 @@ impl ActivationConfiguration {
         let topology = model.topology().clone();
         let program_identity = program.digest_for(&topology)?;
 
-        let mut captures = Vec::with_capacity(capture_plans.len());
-        for plan in capture_plans {
-            let identity = plan.digest_for(&topology)?;
-            if let Some((prior, _)) = captures.last()
-                && prior >= &identity
-            {
-                return Err(Error::Invalid(
-                    "capture plans must have unique canonical identity order".to_owned(),
-                ));
-            }
-            captures.push((identity, plan));
-        }
+        let captures = identify_captures(capture_plans, &topology)?;
         let capture_identities = captures
             .iter()
             .map(|(identity, _)| identity.clone())
@@ -184,29 +173,7 @@ impl ActivationConfiguration {
                 "activation vector banks must exactly resolve program references".to_owned(),
             ));
         }
-        for operation in &program.operations {
-            let bank = banks.get(&operation.vector_bank).ok_or_else(|| {
-                Error::Incompatible("activation vector bank is unavailable".to_owned())
-            })?;
-            if operation.operator == ActivationOperatorV1::ScaledProjectionRemoval
-                && bank.normalization != ActivationVectorNormalizationV1::UnitL2
-            {
-                return Err(Error::Invalid(
-                    "projection removal requires a unit-L2 vector bank".to_owned(),
-                ));
-            }
-            for site in &operation.sites {
-                validate_profile_site(&profile, site)?;
-                if bank.site_family != site.family()
-                    || bank.row_elements != site.row_elements(&topology)?
-                    || site.layer().and_then(|layer| bank.row(layer)).is_none()
-                {
-                    return Err(Error::Incompatible(
-                        "activation vector bank does not cover an operation site".to_owned(),
-                    ));
-                }
-            }
-        }
+        validate_bank_coverage(&program, &banks, &profile, &topology)?;
         for (_, plan) in &captures {
             for site in &plan.sites {
                 validate_profile_site(&profile, site)?;
@@ -243,8 +210,9 @@ impl ActivationConfiguration {
         self,
         maximum_rows: u32,
     ) -> Result<(ActivationController, TensorTransactions), Error> {
-        let maximum_rows = usize::try_from(maximum_rows)
-            .map_err(|_| Error::Invalid("activation batch rows exceed usize".to_owned()))?;
+        let maximum_rows = usize::try_from(maximum_rows).map_err(|_out_of_range| {
+            Error::Invalid("activation batch rows exceed usize".to_owned())
+        })?;
         if maximum_rows == 0 || maximum_rows > MAX_TENSOR_ROWS {
             return Err(Error::Invalid(format!(
                 "activation batch rows must be between 1 and {MAX_TENSOR_ROWS}"
@@ -254,14 +222,6 @@ impl ActivationConfiguration {
         let program = Arc::new(self.program);
         let banks = Arc::new(self.banks);
         let captures = Arc::new(self.captures);
-        let mut selected_sites = BTreeSet::new();
-        for operation in &program.operations {
-            selected_sites.extend(operation.sites.iter().cloned());
-        }
-        for (_, plan) in captures.iter() {
-            selected_sites.extend(plan.sites.iter().cloned());
-        }
-
         let mutable_sites = program
             .operations
             .iter()
@@ -272,23 +232,8 @@ impl ActivationConfiguration {
             .flat_map(|(_, plan)| plan.sites.iter().cloned())
             .collect::<BTreeSet<_>>();
 
-        let mut site_bindings = BTreeMap::new();
-        for site in selected_sites {
-            validate_profile_site(&self.profile, &site)?;
-            let name = native_tensor_name(&site);
-            let binding = SiteBinding {
-                site: site.clone(),
-                name: name.clone(),
-            };
-            if let Some(prior) = site_bindings.insert(name.clone(), binding)
-                && prior.site != site
-            {
-                return Err(Error::Incompatible(format!(
-                    "multiple tensor sites resolve to native graph node {name}"
-                )));
-            }
-        }
-        let site_bindings = Arc::new(site_bindings);
+        let selected_sites = mutable_sites.union(&retained_sites).cloned().collect();
+        let site_bindings = Arc::new(bind_sites(&self.profile, selected_sites)?);
         let mut selectors = Vec::with_capacity(site_bindings.len());
         for binding in site_bindings.values() {
             let site = &binding.site;
@@ -305,8 +250,9 @@ impl ActivationConfiguration {
                 TensorSelector::new(
                     binding.name.clone(),
                     element_type,
-                    usize::try_from(site.row_elements(&self.topology)?)
-                        .map_err(|_| Error::Invalid("tensor row width exceeds usize".to_owned()))?,
+                    usize::try_from(site.row_elements(&self.topology)?).map_err(
+                        |_out_of_range| Error::Invalid("tensor row width exceeds usize".to_owned()),
+                    )?,
                     maximum_rows,
                     access,
                     TensorRowMapping::BatchTokens,
@@ -395,6 +341,14 @@ struct CaptureAggregate {
     retained_bytes: u64,
 }
 
+/// A resolved record, its identity, and the resolution that replaces its
+/// provisional identity.
+type ResolvedCapture = (
+    ActivationCaptureRecordV1,
+    Digest,
+    SpeculationTelemetryResolutionV1,
+);
+
 #[derive(Clone, Debug)]
 struct ProvisionalCapture {
     record: ActivationCaptureRecordV1,
@@ -408,7 +362,7 @@ struct ProvisionalInvocation {
 
 #[derive(Debug)]
 pub(crate) struct ActivationController {
-    topology: logit_loom::TextModelTopologyV1,
+    topology: TextModelTopologyV1,
     program: Arc<ActivationProgramV1>,
     program_identity: Digest,
     captures: Arc<Vec<(Digest, ActivationCapturePlanV1)>>,
@@ -495,7 +449,7 @@ impl ActivationController {
                 ));
             }
             for (row_index, row) in capture.rows.iter().enumerate() {
-                let position = u64::try_from(row.position).map_err(|_| {
+                let position = u64::try_from(row.position).map_err(|_out_of_range| {
                     Error::Incompatible("native capture position is negative".to_owned())
                 })?;
                 let start = row_index
@@ -622,14 +576,14 @@ impl ActivationController {
         Ok(())
     }
 
-    pub(crate) fn resolve_provisional(
-        &mut self,
+    fn resolve_captures(
+        &self,
         admitted_position_exclusive: u64,
-    ) -> Result<Vec<SpeculationTelemetryResolutionV1>, Error> {
-        let capture_plans = Arc::clone(&self.captures);
+    ) -> Result<Vec<ResolvedCapture>, Error> {
         let mut resolved_captures = Vec::with_capacity(self.provisional_captures.len());
         for pending in &self.provisional_captures {
-            let (_, plan) = capture_plans
+            let (_, plan) = self
+                .captures
                 .iter()
                 .find(|(identity, _)| identity == &pending.record.plan)
                 .ok_or_else(|| Error::Incompatible("provisional capture has no plan".to_owned()))?;
@@ -651,6 +605,16 @@ impl ActivationController {
                 },
             ));
         }
+
+        Ok(resolved_captures)
+    }
+
+    pub(crate) fn resolve_provisional(
+        &mut self,
+        admitted_position_exclusive: u64,
+    ) -> Result<Vec<SpeculationTelemetryResolutionV1>, Error> {
+        let capture_plans = Arc::clone(&self.captures);
+        let resolved_captures = self.resolve_captures(admitted_position_exclusive)?;
 
         let mut state = lock_state(&self.state)?;
         if state.active.is_some() {
@@ -695,8 +659,10 @@ impl ActivationController {
             .elements_copied
             .checked_add(added_elements)
             .ok_or_else(|| Error::Invalid("activation element accounting overflowed".to_owned()))?;
-        let added_write_backs = u64::try_from(resolved_invocations.len())
-            .map_err(|_| Error::Invalid("activation write-back count exceeds u64".to_owned()))?;
+        let added_write_backs =
+            u64::try_from(resolved_invocations.len()).map_err(|_out_of_range| {
+                Error::Invalid("activation write-back count exceeds u64".to_owned())
+            })?;
         let final_write_backs = state
             .write_backs
             .checked_add(added_write_backs)
@@ -817,7 +783,7 @@ struct ActivationHandler {
 }
 
 impl TensorTransactionHandler for ActivationHandler {
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the callback keeps validation, ordered row transforms, and receipt commit in one transactional scope"
     )]
@@ -834,10 +800,9 @@ impl TensorTransactionHandler for ActivationHandler {
                 "mutable activation transaction is not f32",
             ));
         };
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| TensorTransactionError::new("activation state mutex was poisoned"))?;
+        let mut state = self.state.lock().map_err(|_poisoned| {
+            TensorTransactionError::new("activation state mutex was poisoned")
+        })?;
         let active = state.active.ok_or_else(|| {
             TensorTransactionError::new("activation callback ran outside an active decode phase")
         })?;
@@ -845,8 +810,9 @@ impl TensorTransactionHandler for ActivationHandler {
             .map_err(|error| TensorTransactionError::new(error.to_string()))?;
         let mut changed_rows = Vec::new();
         for (row_index, row) in transaction.rows.iter().enumerate() {
-            let position = u64::try_from(row.position)
-                .map_err(|_| TensorTransactionError::new("native causal position is negative"))?;
+            let position = u64::try_from(row.position).map_err(|_out_of_range| {
+                TensorTransactionError::new("native causal position is negative")
+            })?;
             let start = row_index
                 .checked_mul(transaction.shape.row_elements)
                 .ok_or_else(|| TensorTransactionError::new("activation row offset overflowed"))?;
@@ -879,7 +845,7 @@ impl TensorTransactionHandler for ActivationHandler {
                         .scale()
                         .map_err(|error| TensorTransactionError::new(error.to_string()))?,
                 )?;
-                operations.push(u32::try_from(operation_index).map_err(|_| {
+                operations.push(u32::try_from(operation_index).map_err(|_out_of_range| {
                     TensorTransactionError::new("activation operation index exceeds u32")
                 })?);
             }
@@ -888,7 +854,7 @@ impl TensorTransactionHandler for ActivationHandler {
                     .sequence_ids
                     .iter()
                     .map(|sequence| {
-                        u32::try_from(*sequence).map_err(|_| {
+                        u32::try_from(*sequence).map_err(|_out_of_range| {
                             TensorTransactionError::new("native activation sequence id is negative")
                         })
                     })
@@ -912,8 +878,9 @@ impl TensorTransactionHandler for ActivationHandler {
         if changed_rows.is_empty() || input == output {
             return Ok(TensorWriteback::Unchanged);
         }
-        let elements = u32::try_from(transaction.shape.elements)
-            .map_err(|_| TensorTransactionError::new("tensor element count exceeds u32"))?;
+        let elements = u32::try_from(transaction.shape.elements).map_err(|_out_of_range| {
+            TensorTransactionError::new("tensor element count exceeds u32")
+        })?;
         let invocation = ActivationInvocationReceiptV1 {
             site: binding.site.clone(),
             phase: active.phase,
@@ -954,6 +921,80 @@ impl TensorTransactionHandler for ActivationHandler {
         state.invocations.push(invocation);
         Ok(TensorWriteback::Commit)
     }
+}
+
+fn identify_captures(
+    capture_plans: Vec<ActivationCapturePlanV1>,
+    topology: &TextModelTopologyV1,
+) -> Result<Vec<(Digest, ActivationCapturePlanV1)>, Error> {
+    let mut captures = Vec::with_capacity(capture_plans.len());
+    for plan in capture_plans {
+        let identity = plan.digest_for(topology)?;
+        if let Some((prior, _)) = captures.last()
+            && prior >= &identity
+        {
+            return Err(Error::Invalid(
+                "capture plans must have unique canonical identity order".to_owned(),
+            ));
+        }
+        captures.push((identity, plan));
+    }
+    Ok(captures)
+}
+
+fn validate_bank_coverage(
+    program: &ActivationProgramV1,
+    banks: &BTreeMap<Digest, ActivationVectorBankV1>,
+    profile: &LlamaCppTensorProfile,
+    topology: &TextModelTopologyV1,
+) -> Result<(), Error> {
+    for operation in &program.operations {
+        let bank = banks.get(&operation.vector_bank).ok_or_else(|| {
+            Error::Incompatible("activation vector bank is unavailable".to_owned())
+        })?;
+        if operation.operator == ActivationOperatorV1::ScaledProjectionRemoval
+            && bank.normalization != ActivationVectorNormalizationV1::UnitL2
+        {
+            return Err(Error::Invalid(
+                "projection removal requires a unit-L2 vector bank".to_owned(),
+            ));
+        }
+        for site in &operation.sites {
+            validate_profile_site(profile, site)?;
+            if bank.site_family != site.family()
+                || bank.row_elements != site.row_elements(topology)?
+                || site.layer().and_then(|layer| bank.row(layer)).is_none()
+            {
+                return Err(Error::Incompatible(
+                    "activation vector bank does not cover an operation site".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn bind_sites(
+    profile: &LlamaCppTensorProfile,
+    sites: BTreeSet<TextTensorSiteV1>,
+) -> Result<BTreeMap<String, SiteBinding>, Error> {
+    let mut site_bindings = BTreeMap::new();
+    for site in sites {
+        validate_profile_site(profile, &site)?;
+        let name = native_tensor_name(&site);
+        let binding = SiteBinding {
+            site: site.clone(),
+            name: name.clone(),
+        };
+        if let Some(prior) = site_bindings.insert(name.clone(), binding)
+            && prior.site != site
+        {
+            return Err(Error::Incompatible(format!(
+                "multiple tensor sites resolve to native graph node {name}"
+            )));
+        }
+    }
+    Ok(site_bindings)
 }
 
 fn validate_profile_site(
@@ -1019,7 +1060,7 @@ fn lock_state(
 ) -> Result<MutexGuard<'_, ActivationState>, Error> {
     state
         .lock()
-        .map_err(|_| Error::Poisoned("activation callback state was poisoned".to_owned()))
+        .map_err(|_poisoned| Error::Poisoned("activation callback state was poisoned".to_owned()))
 }
 
 fn apply_operator(
@@ -1066,7 +1107,7 @@ fn apply_operator(
     Ok(())
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "transaction results intentionally commit to the native f32 tensor contract"
 )]
@@ -1132,6 +1173,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the fixture states every field of one controller"
+    )]
     fn provisional_capture_rows_resolve_against_the_final_causal_prefix() {
         let topology = TextModelTopologyV1 {
             model: Digest::of_bytes("test-model", b"one"),

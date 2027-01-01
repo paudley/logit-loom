@@ -907,7 +907,7 @@ impl NativeApi {
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(capacity)
-            .map_err(|_| Error::Allocation {
+            .map_err(|_refused| Error::Allocation {
                 what: "native device report",
                 bytes: u64::try_from(capacity).unwrap_or(u64::MAX),
             })?;
@@ -922,7 +922,7 @@ impl NativeApi {
             ));
         }
         bytes.truncate(required);
-        let report = String::from_utf8(bytes).map_err(|_| {
+        let report = String::from_utf8(bytes).map_err(|_not_utf8| {
             Error::Incompatible("native device report is not valid UTF-8".to_owned())
         })?;
         parse_devices(&report)
@@ -1234,7 +1234,10 @@ impl NativeApi {
     /// All handles, arrays, callbacks, and callback states must remain live for
     /// the complete synchronous call. Output storage must match the declared
     /// snapshot count.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the signature mirrors the native entry point"
+    )]
     pub(crate) unsafe fn program_generate_image_v3(
         &self,
         program: *mut c_void,
@@ -1272,7 +1275,10 @@ impl NativeApi {
     /// All handles, arrays, nested step arrays, callbacks, and callback states
     /// must remain live for the complete synchronous call. Output storage must
     /// match the declared snapshot count.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the signature mirrors the native entry point"
+    )]
     pub(crate) unsafe fn program_generate_image_v5(
         &self,
         program: *mut c_void,
@@ -1402,7 +1408,10 @@ impl NativeApi {
     ///
     /// Every nested array, callback state, handle, and output slice must stay
     /// live for the complete synchronous call.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the signature mirrors the native entry point"
+    )]
     pub(crate) unsafe fn program_generate_image_v6(
         &self,
         program: *mut c_void,
@@ -1617,7 +1626,7 @@ unsafe fn native_identity_string(pointer: *const c_char) -> Result<String> {
     value
         .to_str()
         .map(str::to_owned)
-        .map_err(|_| Error::Incompatible("native identity string is not UTF-8".to_owned()))
+        .map_err(|_not_utf8| Error::Incompatible("native identity string is not UTF-8".to_owned()))
 }
 
 #[cfg(test)]

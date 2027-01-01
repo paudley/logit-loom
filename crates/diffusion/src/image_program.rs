@@ -370,21 +370,7 @@ impl ImageProgramNativeStageV1 {
         if let Some(schedule) = &self.schedule {
             schedule.validate()?;
         }
-        for lora in &self.loras {
-            if !matches!(
-                value_spec(values, lora.value)?,
-                ImageProgramValueSpecV1::Opaque {
-                    opaque_kind: ImageOpaqueValueKindV1::LoraArtifact,
-                    ..
-                }
-            ) {
-                return Err(CoreError::invalid(
-                    "image program LoRA",
-                    "must reference an opaque LoRA artifact value",
-                ));
-            }
-            lora.scales.validate_for(step_count)?;
-        }
+        self.validate_loras(values, step_count)?;
         self.validate_checkpoint_restore_binding()?;
         if !self.operation.uses_diffusion()
             && (!self.loras.is_empty()
@@ -421,6 +407,29 @@ impl ImageProgramNativeStageV1 {
         }
         self.validate_outputs(values)?;
         self.validate_checkpoint_compatibility(values)
+    }
+
+    fn validate_loras(
+        &self,
+        values: &[ImageProgramValueV1],
+        step_count: usize,
+    ) -> Result<(), CoreError> {
+        for lora in &self.loras {
+            if !matches!(
+                value_spec(values, lora.value)?,
+                ImageProgramValueSpecV1::Opaque {
+                    opaque_kind: ImageOpaqueValueKindV1::LoraArtifact,
+                    ..
+                }
+            ) {
+                return Err(CoreError::invalid(
+                    "image program LoRA",
+                    "must reference an opaque LoRA artifact value",
+                ));
+            }
+            lora.scales.validate_for(step_count)?;
+        }
+        Ok(())
     }
 
     fn validate_snapshot_order(&self) -> Result<(), CoreError> {
@@ -585,7 +594,7 @@ impl ImageProgramNativeStageV1 {
             if observation.kind != ObservationKind::Snapshot {
                 continue;
             }
-            let observation = u16::try_from(index).map_err(|_| {
+            let observation = u16::try_from(index).map_err(|_out_of_range| {
                 CoreError::invalid("image program observation output", "index exceeds u16")
             })?;
             let Some(output) = self.outputs.get(cursor) else {
@@ -1662,12 +1671,15 @@ fn release_live_value(
         .ok_or_else(|| CoreError::invalid("image program liveness", "byte count underflowed"))?;
     live[value] = false;
     releases.push(ImageProgramReleaseV1 {
-        value: u16::try_from(value)
-            .map_err(|_| CoreError::invalid("image program liveness", "value exceeds u16"))?,
+        value: u16::try_from(value).map_err(|_out_of_range| {
+            CoreError::invalid("image program liveness", "value exceeds u16")
+        })?,
         after_stage: after_stage
             .map(u16::try_from)
             .transpose()
-            .map_err(|_| CoreError::invalid("image program liveness", "stage exceeds u16"))?,
+            .map_err(|_out_of_range| {
+                CoreError::invalid("image program liveness", "stage exceeds u16")
+            })?,
     });
     Ok(())
 }

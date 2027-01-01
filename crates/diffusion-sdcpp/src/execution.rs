@@ -19,8 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::native_program::try_zeroed_len;
 use crate::{
-    AdvancedImageRequest, AdvancedProgramGenerationReceipt, DiffusionCheckpoint, Error,
-    ImageOutputSink, ImagePixels, ImageRequest, LoraBinding, Result, Sdcpp, StepProgram,
+    AdvancedImageRequest, AdvancedProgramGenerationOutput, AdvancedProgramGenerationReceipt,
+    DiffusionCheckpoint, Error, ImageOutputSink, ImagePixels, ImageRequest, LoraBinding, Result,
+    Sdcpp, StepProgram,
 };
 
 /// Worker-local signal that distinguishes checkpoint suspension from terminal
@@ -408,7 +409,6 @@ impl<R: ArtifactPathResolver> ImagePlanExecutor<R> {
     ///
     /// Returns an error for invalid bindings, foreign continuation state,
     /// uncertain cleanup, native failure, or inconsistent segment lineage.
-    #[allow(clippy::too_many_lines)]
     pub fn execute_checkpointed(
         &mut self,
         plan: &ImageExecutionPlanV3,
@@ -418,11 +418,7 @@ impl<R: ArtifactPathResolver> ImagePlanExecutor<R> {
         suspension: &dyn CheckpointSuspensionProbe,
         continuation: Option<ImagePlanContinuation>,
     ) -> Result<CheckpointedImageExecution> {
-        plan.validate().map_err(logit_loom_diffusion::Error::from)?;
-        self.validate_bindings(plan)?;
-        validate_bound_inputs(&plan.primary, inputs)?;
-        validate_bound_outputs(plan, outputs)?;
-        validate_supported_mechanics(&plan.primary)?;
+        self.validate_request(plan, inputs, outputs)?;
 
         let bindings = self.runtime.execution_bindings()?;
         let plan_digest = plan.digest().map_err(logit_loom_diffusion::Error::from)?;
@@ -433,170 +429,109 @@ impl<R: ArtifactPathResolver> ImagePlanExecutor<R> {
                 .map(CheckpointedImageExecution::Terminal);
         }
 
-        let (
-            session_epoch,
-            lineage,
-            mut generation_segments,
-            mut observation_segments,
-            scheduler_restore,
-        ) = if let Some(continuation) = continuation {
-            if continuation.plan != plan_digest || continuation.backend != bindings.backend {
-                return Err(Error::Incompatible(
-                    "whole-image continuation owner differs from the plan or backend".to_owned(),
-                ));
+        let mut start = match continuation {
+            Some(continuation) => {
+                PlanExecutionStart::resumed(continuation, &plan_digest, &bindings.backend)?
             }
-            (
-                continuation.session_epoch,
-                continuation.lineage,
-                continuation.generation_segments,
-                continuation.observation_segments,
-                Some(continuation.scheduler),
-            )
-        } else {
-            let restore = plan
-                .checkpoint
-                .restore_from
-                .map(|slot| {
-                    let input = input_for_slot(&plan.primary, inputs, slot)?;
-                    DiffusionCheckpoint::from_envelope_bytes(input.bytes())
-                })
-                .transpose()?;
-            (
-                self.runtime.session_epoch(),
-                PlanCheckpointLineage {
-                    restore,
-                    ..PlanCheckpointLineage::default()
-                },
-                Vec::new(),
-                Vec::new(),
-                None,
-            )
+            None => PlanExecutionStart::fresh(plan, inputs, self.runtime.session_epoch())?,
         };
-
         let request = lower_request(&plan.primary, inputs, &mut self.artifact_paths)?;
         let mut program = PlanProgram::checkpointed(
             plan,
             cancellation,
             Some(suspension),
-            lineage,
-            scheduler_restore.clone(),
+            start.lineage,
+            start.scheduler.clone(),
             bindings.backend.clone(),
         )?;
         let image_len = rgb_len(plan.primary.width, plan.primary.height)?;
         let mut primary_bytes = try_zeroed_len(image_len, "primary RGB8 image")?;
         let mut sink = PlanImageSink(&mut primary_bytes);
-        let generated = match scheduler_restore.as_ref() {
-            Some(checkpoint) => self.runtime.generate_advanced_program_from_checkpoint_to(
-                &request,
-                checkpoint,
-                &mut program,
-                &mut sink,
-            ),
-            None => self
-                .runtime
-                .generate_advanced_program_to(&request, &mut program, &mut sink),
-        }?;
+        let generated =
+            self.generate_from(&request, start.scheduler.as_ref(), &mut program, &mut sink)?;
         validate_checkpointed_generation_segment(
-            generation_segments.last(),
+            start.generation_segments.last(),
             &generated.receipt,
-            scheduler_restore.as_ref(),
+            start.scheduler.as_ref(),
         )?;
-        let completed_steps = generated
-            .receipt
-            .generation
-            .steps
-            .last()
-            .and_then(|step| step.step_index.checked_add(1))
-            .ok_or_else(|| Error::Incompatible("native completed no Euler boundary".to_owned()))?;
-        let terminal = if generated.receipt.generation.stopped {
-            ImageTerminal::CancelledAfterStep {
-                step: completed_steps - 1,
-            }
-        } else {
-            ImageTerminal::Completed
-        };
+        let (completed_steps, terminal) = checkpointed_terminal(&generated.receipt)?;
         program.validate_terminal(&terminal)?;
         let scheduler_checkpoint = program.take_suspension_checkpoint();
         let observations = program.finish_observations();
         let (checkpoint_identities, checkpoint_envelope) = program.finish_checkpoints()?;
         let lineage = program.into_lineage();
-        generation_segments.push(generated.receipt);
-        observation_segments.push(observations);
+        start.generation_segments.push(generated.receipt);
+        start.observation_segments.push(observations);
 
-        if matches!(terminal, ImageTerminal::CancelledAfterStep { .. })
+        let suspended = matches!(terminal, ImageTerminal::CancelledAfterStep { .. })
             && suspension.is_suspension_requested()
-            && !cancellation.is_cancelled()
-        {
-            let scheduler = scheduler_checkpoint.ok_or_else(|| {
-                Error::Poisoned(
-                    "whole-image suspension stopped without an exact scheduler checkpoint"
-                        .to_owned(),
-                )
-            })?;
+            && !cancellation.is_cancelled();
+        if let Some(scheduler) = suspended_scheduler(suspended, scheduler_checkpoint)? {
             self.runtime.clear_session()?;
             return Ok(CheckpointedImageExecution::Suspended(Box::new(
                 ImagePlanContinuation {
                     plan: plan_digest,
                     backend: bindings.backend,
-                    session_epoch,
+                    session_epoch: start.session_epoch,
                     scheduler,
                     lineage,
-                    generation_segments,
-                    observation_segments,
+                    generation_segments: start.generation_segments,
+                    observation_segments: start.observation_segments,
                 },
             )));
         }
-        if scheduler_checkpoint.is_some() {
-            return Err(Error::Poisoned(
-                "whole-image terminal execution retained scheduler state".to_owned(),
-            ));
-        }
 
-        let primary_receipt = if generation_segments.len() == 1 {
-            Digest::of_serializable(
-                "sdcpp-advanced-program-generation-receipt-v1",
-                &generation_segments[0],
-            )
-        } else {
-            Digest::of_serializable(
-                "sdcpp-checkpointed-image-plan-generation-v1",
-                &generation_segments,
-            )
-        }
-        .map_err(logit_loom_diffusion::Error::from)?;
-        let observation_identities = finish_checkpointed_observations(&observation_segments)?;
-        let (composite_bytes, composite_receipts) =
-            execute_composites(plan, inputs, &primary_bytes)?;
-        let output_receipts = preflight_route_payloads(
+        let primary_receipt = generation_segments_digest(&start.generation_segments)?;
+        let observation_identities = finish_checkpointed_observations(&start.observation_segments)?;
+        let receipt = self.publish_generated(
             plan,
             inputs,
             outputs,
-            &primary_bytes,
-            &composite_bytes,
-            checkpoint_envelope.as_deref(),
-        )?;
-        let receipt = self.finish_execution(
-            plan,
-            inputs,
-            outputs,
-            CompletedExecution {
+            GeneratedExecution {
                 primary_bytes,
-                composite_bytes,
-                composite_receipts,
                 checkpoint_envelope,
                 checkpoint_identities,
                 observation_identities,
-                output_receipts,
                 primary_receipt,
                 plan_digest,
                 backend: bindings.backend,
                 profile: bindings.profile,
-                session_epoch,
+                session_epoch: start.session_epoch,
                 completed_steps,
                 terminal,
             },
         )?;
         Ok(CheckpointedImageExecution::Terminal(Box::new(receipt)))
+    }
+
+    fn validate_request(
+        &self,
+        plan: &ImageExecutionPlanV3,
+        inputs: &[InputBuffer<'_>],
+        outputs: &[OutputBuffer<'_>],
+    ) -> Result<()> {
+        plan.validate().map_err(logit_loom_diffusion::Error::from)?;
+        self.validate_bindings(plan)?;
+        validate_bound_inputs(&plan.primary, inputs)?;
+        validate_bound_outputs(plan, outputs)?;
+        validate_supported_mechanics(&plan.primary)
+    }
+
+    fn generate_from(
+        &mut self,
+        request: &AdvancedImageRequest<'_>,
+        scheduler: Option<&DiffusionCheckpoint>,
+        program: &mut PlanProgram<'_>,
+        sink: &mut PlanImageSink<'_>,
+    ) -> Result<AdvancedProgramGenerationOutput> {
+        match scheduler {
+            Some(checkpoint) => self
+                .runtime
+                .generate_advanced_program_from_checkpoint_to(request, checkpoint, program, sink),
+            None => self
+                .runtime
+                .generate_advanced_program_to(request, program, sink),
+        }
     }
 
     fn execute_inner(
@@ -606,34 +541,13 @@ impl<R: ArtifactPathResolver> ImagePlanExecutor<R> {
         outputs: &mut [OutputBuffer<'_>],
         cancellation: &dyn CancellationProbe,
     ) -> Result<ImageExecutionReceiptV3> {
-        plan.validate().map_err(logit_loom_diffusion::Error::from)?;
-        self.validate_bindings(plan)?;
-        validate_bound_inputs(&plan.primary, inputs)?;
-        validate_bound_outputs(plan, outputs)?;
-        validate_supported_mechanics(&plan.primary)?;
+        self.validate_request(plan, inputs, outputs)?;
 
         let bindings = self.runtime.execution_bindings()?;
         let plan_digest = plan.digest().map_err(logit_loom_diffusion::Error::from)?;
         let session_epoch = self.runtime.session_epoch();
         if cancellation.is_cancelled() {
-            let receipt = ImageExecutionReceiptV3 {
-                plan: plan_digest,
-                backend: bindings.backend,
-                profile: bindings.profile,
-                session_epoch,
-                completed_steps: 0,
-                terminal: ImageTerminal::CancelledBeforeStart,
-                primary: None,
-                checkpoints: Vec::new(),
-                composites: Vec::new(),
-                outputs: Vec::new(),
-                observations: Vec::new(),
-                cleanup: ImageCleanupDisposition::NotRequired,
-            };
-            receipt
-                .validate_for(plan)
-                .map_err(logit_loom_diffusion::Error::from)?;
-            return Ok(receipt);
+            return cancelled_before_start(plan, plan_digest, bindings, session_epoch);
         }
 
         let restore = plan
@@ -652,8 +566,10 @@ impl<R: ArtifactPathResolver> ImagePlanExecutor<R> {
         let generated =
             self.runtime
                 .generate_advanced_program_to(&request, &mut program, &mut sink)?;
-        let completed_steps = u32::try_from(generated.receipt.generation.steps.len())
-            .map_err(|_| Error::Incompatible("completed steps exceed u32".to_owned()))?;
+        let completed_steps =
+            u32::try_from(generated.receipt.generation.steps.len()).map_err(|_out_of_range| {
+                Error::Incompatible("completed steps exceed u32".to_owned())
+            })?;
         let terminal = if generated.receipt.generation.stopped {
             let step = completed_steps
                 .checked_sub(1)
@@ -671,28 +587,15 @@ impl<R: ArtifactPathResolver> ImagePlanExecutor<R> {
         .map_err(logit_loom_diffusion::Error::from)?;
         let (checkpoint_identities, checkpoint_envelope) = program.finish_checkpoints()?;
         let observation_identities = program.finish_observations();
-        let (composite_bytes, composite_receipts) =
-            execute_composites(plan, inputs, &primary_bytes)?;
-        let output_receipts = preflight_route_payloads(
+        self.publish_generated(
             plan,
             inputs,
             outputs,
-            &primary_bytes,
-            &composite_bytes,
-            checkpoint_envelope.as_deref(),
-        )?;
-        self.finish_execution(
-            plan,
-            inputs,
-            outputs,
-            CompletedExecution {
+            GeneratedExecution {
                 primary_bytes,
-                composite_bytes,
-                composite_receipts,
                 checkpoint_envelope,
                 checkpoint_identities,
                 observation_identities,
-                output_receipts,
                 primary_receipt,
                 plan_digest,
                 backend: bindings.backend,
@@ -700,6 +603,46 @@ impl<R: ArtifactPathResolver> ImagePlanExecutor<R> {
                 session_epoch,
                 completed_steps,
                 terminal,
+            },
+        )
+    }
+
+    fn publish_generated(
+        &mut self,
+        plan: &ImageExecutionPlanV3,
+        inputs: &[InputBuffer<'_>],
+        outputs: &mut [OutputBuffer<'_>],
+        generated: GeneratedExecution,
+    ) -> Result<ImageExecutionReceiptV3> {
+        let (composite_bytes, composite_receipts) =
+            execute_composites(plan, inputs, &generated.primary_bytes)?;
+        let output_receipts = preflight_route_payloads(
+            plan,
+            inputs,
+            outputs,
+            &generated.primary_bytes,
+            &composite_bytes,
+            generated.checkpoint_envelope.as_deref(),
+        )?;
+        self.finish_execution(
+            plan,
+            inputs,
+            outputs,
+            CompletedExecution {
+                composite_bytes,
+                composite_receipts,
+                output_receipts,
+                primary_bytes: generated.primary_bytes,
+                checkpoint_envelope: generated.checkpoint_envelope,
+                checkpoint_identities: generated.checkpoint_identities,
+                observation_identities: generated.observation_identities,
+                primary_receipt: generated.primary_receipt,
+                plan_digest: generated.plan_digest,
+                backend: generated.backend,
+                profile: generated.profile,
+                session_epoch: generated.session_epoch,
+                completed_steps: generated.completed_steps,
+                terminal: generated.terminal,
             },
         )
     }
@@ -770,6 +713,21 @@ impl<R: ArtifactPathResolver> ImagePlanExecutor<R> {
         }
         Ok(())
     }
+}
+
+/// One finished generation before its composites and routed outputs.
+struct GeneratedExecution {
+    primary_bytes: Vec<u8>,
+    checkpoint_envelope: Option<Vec<u8>>,
+    checkpoint_identities: Vec<Digest>,
+    observation_identities: Vec<Digest>,
+    primary_receipt: Digest,
+    plan_digest: Digest,
+    backend: Digest,
+    profile: Digest,
+    session_epoch: u64,
+    completed_steps: u32,
+    terminal: ImageTerminal,
 }
 
 struct CompletedExecution {
@@ -848,6 +806,61 @@ struct PlanCheckpointLineage {
     restore: Option<DiffusionCheckpoint>,
     restored: Option<logit_loom_diffusion::DiffusionCheckpointReceipt>,
     captured: Option<DiffusionCheckpoint>,
+}
+
+/// The state from which one whole-image attempt starts.
+struct PlanExecutionStart {
+    session_epoch: u64,
+    lineage: PlanCheckpointLineage,
+    generation_segments: Vec<AdvancedProgramGenerationReceipt>,
+    observation_segments: Vec<Vec<Digest>>,
+    scheduler: Option<DiffusionCheckpoint>,
+}
+
+impl PlanExecutionStart {
+    fn fresh(
+        plan: &ImageExecutionPlanV3,
+        inputs: &[InputBuffer<'_>],
+        session_epoch: u64,
+    ) -> Result<Self> {
+        let restore = plan
+            .checkpoint
+            .restore_from
+            .map(|slot| {
+                let input = input_for_slot(&plan.primary, inputs, slot)?;
+                DiffusionCheckpoint::from_envelope_bytes(input.bytes())
+            })
+            .transpose()?;
+        Ok(Self {
+            session_epoch,
+            lineage: PlanCheckpointLineage {
+                restore,
+                ..PlanCheckpointLineage::default()
+            },
+            generation_segments: Vec::new(),
+            observation_segments: Vec::new(),
+            scheduler: None,
+        })
+    }
+
+    fn resumed(
+        continuation: ImagePlanContinuation,
+        plan: &Digest,
+        backend: &Digest,
+    ) -> Result<Self> {
+        if continuation.plan != *plan || continuation.backend != *backend {
+            return Err(Error::Incompatible(
+                "whole-image continuation owner differs from the plan or backend".to_owned(),
+            ));
+        }
+        Ok(Self {
+            session_epoch: continuation.session_epoch,
+            lineage: continuation.lineage,
+            generation_segments: continuation.generation_segments,
+            observation_segments: continuation.observation_segments,
+            scheduler: Some(continuation.scheduler),
+        })
+    }
 }
 
 struct PlanProgram<'a> {
@@ -1222,8 +1235,9 @@ impl InstalledChannelBias {
             ));
         }
         let controls = ChannelBiasControlV1::from_control_bytes(&operator.controls)?;
-        let axis = usize::try_from(controls.axis)
-            .map_err(|_| Error::Invalid("channel-bias axis exceeds usize".to_owned()))?;
+        let axis = usize::try_from(controls.axis).map_err(|_out_of_range| {
+            Error::Invalid("channel-bias axis exceeds usize".to_owned())
+        })?;
         if axis >= plan.tensor.shape.len() || controls.channel >= plan.tensor.shape[axis] {
             return Err(Error::Invalid(
                 "channel-bias axis or channel is outside the native tensor".to_owned(),
@@ -1243,8 +1257,9 @@ impl InstalledChannelBias {
             specification: InterventionSpec {
                 implementation: operator.implementation.clone(),
                 tensor,
-                max_invocations: u32::try_from(plan.schedule.steps())
-                    .map_err(|_| Error::Invalid("diffusion steps exceed u32".to_owned()))?,
+                max_invocations: u32::try_from(plan.schedule.steps()).map_err(|_out_of_range| {
+                    Error::Invalid("diffusion steps exceed u32".to_owned())
+                })?,
             },
             tensor: plan.tensor.clone(),
             steps: operator.steps.clone(),
@@ -1274,7 +1289,8 @@ impl Intervention for InstalledChannelBias {
             .ok_or_else(|| "channel-bias stride overflowed".to_owned())?;
         let dimension = self.tensor.shape[self.axis];
         for (flat, value) in state.iter_mut().enumerate() {
-            let flat = u64::try_from(flat).map_err(|_| "flat index exceeds u64".to_owned())?;
+            let flat =
+                u64::try_from(flat).map_err(|_out_of_range| "flat index exceeds u64".to_owned())?;
             if (flat / stride) % dimension == self.channel {
                 *value += self.delta;
             }
@@ -1337,7 +1353,7 @@ impl ObservationAccumulator {
                 }
                 self.hasher.update(
                     &u64::try_from(state.len())
-                        .map_err(|_| "observation state length exceeds u64".to_owned())?
+                        .map_err(|_out_of_range| "observation state length exceeds u64".to_owned())?
                         .to_le_bytes(),
                 );
                 self.hasher.update(&minimum.to_bits().to_le_bytes());
@@ -1444,7 +1460,7 @@ fn lower_request<'a, R: ArtifactPathResolver>(
     let prompt = input_for_role(plan, inputs, ImageBufferRole::PositiveConditioning)?
         .ok_or_else(|| Error::Invalid("positive conditioning input is missing".to_owned()))?;
     let prompt = std::str::from_utf8(prompt.1.bytes())
-        .map_err(|_| Error::Invalid("positive conditioning must be UTF-8".to_owned()))?;
+        .map_err(|_not_utf8| Error::Invalid("positive conditioning must be UTF-8".to_owned()))?;
     let seed = match plan.seed {
         SeedSelection::Fixed { seed } => seed,
         SeedSelection::WorkerSelected { .. } => {
@@ -1495,10 +1511,9 @@ fn lower_request<'a, R: ArtifactPathResolver>(
     if let Some((_, negative)) =
         input_for_role(plan, inputs, ImageBufferRole::NegativeConditioning)?
     {
-        request = request.with_negative_prompt(
-            std::str::from_utf8(negative.bytes())
-                .map_err(|_| Error::Invalid("negative conditioning must be UTF-8".to_owned()))?,
-        )?;
+        request = request.with_negative_prompt(std::str::from_utf8(negative.bytes()).map_err(
+            |_not_utf8| Error::Invalid("negative conditioning must be UTF-8".to_owned()),
+        )?)?;
     }
     for (index, binding) in plan.inputs.iter().enumerate() {
         if binding.role == ImageBufferRole::ReferenceImage {
@@ -1656,9 +1671,10 @@ fn preflight_route_payloads(
     let mut receipts = Vec::with_capacity(available);
     for (index, (route, output)) in plan.outputs.iter().zip(outputs).take(available).enumerate() {
         let payload = route_payload(plan, inputs, primary, composites, checkpoint, route.source)?;
-        let allocation_len = usize::try_from(output.specification().byte_length).map_err(|_| {
-            Error::Invalid(format!("output route {index} allocation exceeds usize"))
-        })?;
+        let allocation_len =
+            usize::try_from(output.specification().byte_length).map_err(|_out_of_range| {
+                Error::Invalid(format!("output route {index} allocation exceeds usize"))
+            })?;
         if payload.len() > allocation_len {
             return Err(Error::Invalid(format!(
                 "output route {index} payload exceeds its allocation"
@@ -1673,11 +1689,12 @@ fn preflight_route_payloads(
         }
         receipts.push(ImageOutputReceiptV3 {
             route: u16::try_from(index)
-                .map_err(|_| Error::Invalid("output route exceeds u16".to_owned()))?,
+                .map_err(|_out_of_range| Error::Invalid("output route exceeds u16".to_owned()))?,
             allocation: route.buffer.identity.clone(),
             content: Digest::of_bytes("image-execution-output-bytes-v2", payload),
-            bytes_written: u64::try_from(payload.len())
-                .map_err(|_| Error::Invalid("output byte count exceeds u64".to_owned()))?,
+            bytes_written: u64::try_from(payload.len()).map_err(|_out_of_range| {
+                Error::Invalid("output byte count exceeds u64".to_owned())
+            })?,
         });
     }
     Ok(receipts)
@@ -1753,6 +1770,77 @@ fn rgb_len(width: u32, height: u32) -> Result<usize> {
         })
         .and_then(|pixels| pixels.checked_mul(3))
         .ok_or_else(|| Error::Invalid("RGB8 canvas length overflowed".to_owned()))
+}
+
+fn cancelled_before_start(
+    plan: &ImageExecutionPlanV3,
+    plan_digest: Digest,
+    bindings: crate::ImageExecutionBindings,
+    session_epoch: u64,
+) -> Result<ImageExecutionReceiptV3> {
+    let receipt = ImageExecutionReceiptV3 {
+        plan: plan_digest,
+        backend: bindings.backend,
+        profile: bindings.profile,
+        session_epoch,
+        completed_steps: 0,
+        terminal: ImageTerminal::CancelledBeforeStart,
+        primary: None,
+        checkpoints: Vec::new(),
+        composites: Vec::new(),
+        outputs: Vec::new(),
+        observations: Vec::new(),
+        cleanup: ImageCleanupDisposition::NotRequired,
+    };
+    receipt
+        .validate_for(plan)
+        .map_err(logit_loom_diffusion::Error::from)?;
+    Ok(receipt)
+}
+
+fn generation_segments_digest(segments: &[AdvancedProgramGenerationReceipt]) -> Result<Digest> {
+    let digest = if segments.len() == 1 {
+        Digest::of_serializable("sdcpp-advanced-program-generation-receipt-v1", &segments[0])
+    } else {
+        Digest::of_serializable("sdcpp-checkpointed-image-plan-generation-v1", segments)
+    };
+    Ok(digest.map_err(logit_loom_diffusion::Error::from)?)
+}
+
+/// Returns the scheduler state of a suspended attempt, and none for a terminal
+/// one. Either case without its expected state is a poisoned execution.
+fn suspended_scheduler(
+    suspended: bool,
+    checkpoint: Option<DiffusionCheckpoint>,
+) -> Result<Option<DiffusionCheckpoint>> {
+    match (suspended, checkpoint) {
+        (true, None) => Err(Error::Poisoned(
+            "whole-image suspension stopped without an exact scheduler checkpoint".to_owned(),
+        )),
+        (false, Some(_)) => Err(Error::Poisoned(
+            "whole-image terminal execution retained scheduler state".to_owned(),
+        )),
+        (_, checkpoint) => Ok(checkpoint),
+    }
+}
+
+fn checkpointed_terminal(
+    receipt: &AdvancedProgramGenerationReceipt,
+) -> Result<(u32, ImageTerminal)> {
+    let completed_steps = receipt
+        .generation
+        .steps
+        .last()
+        .and_then(|step| step.step_index.checked_add(1))
+        .ok_or_else(|| Error::Incompatible("native completed no Euler boundary".to_owned()))?;
+    let terminal = if receipt.generation.stopped {
+        ImageTerminal::CancelledAfterStep {
+            step: completed_steps - 1,
+        }
+    } else {
+        ImageTerminal::Completed
+    };
+    Ok((completed_steps, terminal))
 }
 
 fn validate_checkpointed_generation_segment(

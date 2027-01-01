@@ -13,6 +13,7 @@ use crate::Result;
 ///
 /// The serializable [`GenerationPlan`] remains the durable contract. Pipelines
 /// and observers are borrowed only for the synchronous generation call.
+#[derive(Debug)]
 pub struct GenerationRequest<'controls> {
     plan: GenerationPlan,
     pipeline: Option<&'controls mut Pipeline>,

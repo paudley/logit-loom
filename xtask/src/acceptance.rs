@@ -134,7 +134,7 @@ pub(crate) fn check_reports(repository: &Path, catalog: &Catalog) -> Result<usiz
             .validate(catalog)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         if report.status == "passed" && current {
-            passed_profiles.insert(report.profile_id.clone());
+            passed_profiles.insert(report.profile_id);
         }
     }
     check_promoted_profiles(catalog, &passed_profiles)?;
@@ -244,6 +244,11 @@ impl AcceptanceReport {
             }
         }
 
+        self.validate_status()?;
+        Ok(current)
+    }
+
+    fn validate_status(&self) -> Result<(), String> {
         match self.status.as_str() {
             "passed"
                 if self.blockers.is_empty()
@@ -264,7 +269,7 @@ impl AcceptanceReport {
             "blocked" => return invalid("blocked reports require at least one blocker"),
             _ => unreachable!("status spelling was validated above"),
         }
-        Ok(current)
+        Ok(())
     }
 }
 

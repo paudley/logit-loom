@@ -83,6 +83,84 @@ pub struct MirostatSampler {
     pub m: i32,
 }
 
+impl RepetitionSampler {
+    fn validate(&self) -> Result<(), CoreError> {
+        for (field, value) in [
+            ("repeat penalty", self.repeat_penalty),
+            ("frequency penalty", self.frequency_penalty),
+            ("presence penalty", self.presence_penalty),
+        ] {
+            if !value.is_finite() {
+                return Err(CoreError::NonFinite { field });
+            }
+        }
+        if self.last_n < -1 || self.repeat_penalty <= 0.0 {
+            return Err(CoreError::invalid(
+                "repetition sampler",
+                "last_n must be at least -1 and repeat_penalty must be positive",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl DrySampler {
+    fn validate(&self) -> Result<(), CoreError> {
+        for (field, value) in [("DRY multiplier", self.multiplier), ("DRY base", self.base)] {
+            if !value.is_finite() {
+                return Err(CoreError::NonFinite { field });
+            }
+        }
+        if self.multiplier <= 0.0
+            || self.base < 1.0
+            || self.allowed_length < 0
+            || self.penalty_last_n < -1
+            || self.penalty_last_n == 0
+        {
+            return Err(CoreError::invalid(
+                "dry sampler",
+                "multiplier must be positive, base at least one, allowed length non-negative, and lookback -1 or positive",
+            ));
+        }
+        if self.sequence_breakers.len() > MAX_DRY_SEQUENCE_BREAKERS
+            || self.sequence_breakers.iter().any(|value| {
+                value.is_empty()
+                    || value.len() > MAX_DRY_SEQUENCE_BREAKER_BYTES
+                    || value.contains('\0')
+            })
+        {
+            return Err(CoreError::invalid(
+                "dry sequence breakers",
+                format!(
+                    "requires at most {MAX_DRY_SEQUENCE_BREAKERS} non-empty, NUL-free values of at most {MAX_DRY_SEQUENCE_BREAKER_BYTES} bytes"
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl MirostatSampler {
+    fn validate(&self, temperature: f32) -> Result<(), CoreError> {
+        for (field, value) in [("Mirostat tau", self.tau), ("Mirostat eta", self.eta)] {
+            if !value.is_finite() {
+                return Err(CoreError::NonFinite { field });
+            }
+        }
+        let invalid_window = match self.version {
+            MirostatVersion::V1 => self.m <= 0,
+            MirostatVersion::V2 => self.m != 0,
+        };
+        if temperature <= 0.0 || self.tau <= 0.0 || self.eta <= 0.0 || invalid_window {
+            return Err(CoreError::invalid(
+                "mirostat sampler",
+                "temperature, tau, and eta must be positive; m must be positive for v1 and zero for v2",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Native sampler configuration.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SamplingPlan {
@@ -154,77 +232,13 @@ impl SamplingPlan {
             ));
         }
         if let Some(repetition) = &self.repetition {
-            for (field, value) in [
-                ("repeat penalty", repetition.repeat_penalty),
-                ("frequency penalty", repetition.frequency_penalty),
-                ("presence penalty", repetition.presence_penalty),
-            ] {
-                if !value.is_finite() {
-                    return Err(CoreError::NonFinite { field });
-                }
-            }
-            if repetition.last_n < -1 || repetition.repeat_penalty <= 0.0 {
-                return Err(CoreError::invalid(
-                    "repetition sampler",
-                    "last_n must be at least -1 and repeat_penalty must be positive",
-                ));
-            }
+            repetition.validate()?;
         }
         if let Some(dry) = &self.dry {
-            for (field, value) in [("DRY multiplier", dry.multiplier), ("DRY base", dry.base)] {
-                if !value.is_finite() {
-                    return Err(CoreError::NonFinite { field });
-                }
-            }
-            if dry.multiplier <= 0.0
-                || dry.base < 1.0
-                || dry.allowed_length < 0
-                || dry.penalty_last_n < -1
-                || dry.penalty_last_n == 0
-            {
-                return Err(CoreError::invalid(
-                    "dry sampler",
-                    "multiplier must be positive, base at least one, allowed length non-negative, and lookback -1 or positive",
-                ));
-            }
-            if dry.sequence_breakers.len() > MAX_DRY_SEQUENCE_BREAKERS
-                || dry.sequence_breakers.iter().any(|value| {
-                    value.is_empty()
-                        || value.len() > MAX_DRY_SEQUENCE_BREAKER_BYTES
-                        || value.contains('\0')
-                })
-            {
-                return Err(CoreError::invalid(
-                    "dry sequence breakers",
-                    format!(
-                        "requires at most {MAX_DRY_SEQUENCE_BREAKERS} non-empty, NUL-free values of at most {MAX_DRY_SEQUENCE_BREAKER_BYTES} bytes"
-                    ),
-                ));
-            }
+            dry.validate()?;
         }
         if let Some(mirostat) = &self.mirostat {
-            for (field, value) in [
-                ("Mirostat tau", mirostat.tau),
-                ("Mirostat eta", mirostat.eta),
-            ] {
-                if !value.is_finite() {
-                    return Err(CoreError::NonFinite { field });
-                }
-            }
-            let invalid_window = match mirostat.version {
-                MirostatVersion::V1 => mirostat.m <= 0,
-                MirostatVersion::V2 => mirostat.m != 0,
-            };
-            if self.temperature <= 0.0
-                || mirostat.tau <= 0.0
-                || mirostat.eta <= 0.0
-                || invalid_window
-            {
-                return Err(CoreError::invalid(
-                    "mirostat sampler",
-                    "temperature, tau, and eta must be positive; m must be positive for v1 and zero for v2",
-                ));
-            }
+            mirostat.validate(self.temperature)?;
         }
         Ok(())
     }

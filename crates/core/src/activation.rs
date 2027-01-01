@@ -404,7 +404,7 @@ impl ActivationCapturePositionsV1 {
                         )
                     })
                 })?;
-                let count = u32::try_from(count).map_err(|_| {
+                let count = u32::try_from(count).map_err(|_out_of_range| {
                     CoreError::invalid("activation capture positions", "position count exceeds u32")
                 })?;
                 if count > MAX_ACTIVATION_CAPTURE_POSITIONS {
@@ -569,7 +569,7 @@ impl ActivationStatisticsV1 {
     /// # Errors
     ///
     /// Returns an error for an empty or non-finite row.
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         reason = "bounded f32 rows are accumulated in f64 and intentionally represented as f32 bits"
@@ -1131,8 +1131,9 @@ impl ActivationVectorBankV1 {
     }
 
     fn canonical_data_identity(&self) -> Result<Digest, CoreError> {
-        let row_count = u32::try_from(self.rows.len())
-            .map_err(|_| CoreError::invalid("activation vector bank", "row count exceeds u32"))?;
+        let row_count = u32::try_from(self.rows.len()).map_err(|_out_of_range| {
+            CoreError::invalid("activation vector bank", "row count exceeds u32")
+        })?;
         let capacity = self
             .rows
             .len()
@@ -1515,7 +1516,7 @@ fn validate_finite_row(values: &[f32], field: &'static str) -> Result<(), CoreEr
 
 fn bounded_element_count(values: usize, field: &'static str) -> Result<u32, CoreError> {
     let elements = u32::try_from(values)
-        .map_err(|_| CoreError::invalid(field, "element count exceeds u32"))?;
+        .map_err(|_out_of_range| CoreError::invalid(field, "element count exceeds u32"))?;
     if elements == 0 || u64::from(elements) > MAX_ACTIVATION_ELEMENTS {
         return Err(CoreError::invalid(
             field,
@@ -1737,7 +1738,7 @@ mod tests {
                 sites: vec![TextTensorSiteV1::LayerOutput { layer: 0 }],
                 phase: ActivationPhaseV1::Generation,
                 positions: ActivationPositionScopeV1::All,
-                vector_bank: bank.clone(),
+                vector_bank: bank,
                 operator: ActivationOperatorV1::ScaledAdd,
                 scale_bits: 0.5_f32.to_bits(),
             }],

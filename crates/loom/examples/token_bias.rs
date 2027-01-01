@@ -2,6 +2,8 @@
 
 //! Applies one backend-neutral token-bias pipeline to an in-memory vocabulary.
 
+#![expect(clippy::print_stdout, reason = "this example prints its result")]
+
 use logit_loom::{CandidateMode, Digest, Pipeline, Stage, TokenBias, TokenId, TransformSpec};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -310,6 +310,14 @@ fn validate_profile(
             acquisition.profile_id
         ));
     }
+    validate_totals(acquisition, profile, verified_bytes)
+}
+
+fn validate_totals(
+    acquisition: &ProfileAcquisition,
+    profile: &crate::Profile,
+    verified_bytes: u64,
+) -> Result<(), AcquisitionReportError> {
     if verified_bytes != acquisition.verified_artifact_bytes {
         return invalid(format!(
             "profile {:?} verified_artifact_bytes does not match its receipts",

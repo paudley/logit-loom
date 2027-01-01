@@ -170,6 +170,16 @@ pub struct TextMechanicsRequest<'a> {
     capture_checkpoint: bool,
 }
 
+impl std::fmt::Debug for TextMechanicsRequest<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TextMechanicsRequest")
+            .field("options", &self.options)
+            .field("capture_checkpoint", &self.capture_checkpoint)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a> TextMechanicsRequest<'a> {
     /// Constructs a fresh aggregate operation with default context options.
     #[must_use]
@@ -288,7 +298,7 @@ pub fn execute_text_mechanics(
     }
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "restore, stateful sampler continuation, cleanup, and checkpoint receipt stay adjacent"
 )]
@@ -390,7 +400,7 @@ fn execute_ordinary(
             state: state.receipt().digest()?,
             generation: generation_identity.clone(),
             stop_tail: stop_tail_identity,
-            stop_tail_bytes: u32::try_from(stop_tail.len()).map_err(|_| {
+            stop_tail_bytes: u32::try_from(stop_tail.len()).map_err(|_out_of_range| {
                 Error::Invalid("ordinary checkpoint stop-prefix exceeds u32".to_owned())
             })?,
             sampler_lineage,
@@ -433,7 +443,7 @@ fn execute_ordinary(
     })
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "fresh, restored, monitored, and checkpointed variants share one exact receipt exit"
 )]
@@ -659,8 +669,9 @@ fn validate_request(
             "aggregate parent checkpoint differs from plan lineage".to_owned(),
         ));
     }
-    let prompt_tokens = u32::try_from(request.prompt.len())
-        .map_err(|_| Error::Invalid("aggregate prompt token count exceeds u32".to_owned()))?;
+    let prompt_tokens = u32::try_from(request.prompt.len()).map_err(|_out_of_range| {
+        Error::Invalid("aggregate prompt token count exceeds u32".to_owned())
+    })?;
     match request.resume {
         None => {
             if prompt_tokens == 0 || prompt_tokens > plan.controlled_prefill_tokens {
@@ -717,8 +728,7 @@ fn validate_request(
         ));
     }
     validate_activation_selection(target, draft, request)?;
-    validate_context_bound(request)?;
-    Ok(())
+    validate_context_bound(request)
 }
 
 fn validate_parent(
@@ -829,8 +839,9 @@ fn validate_activation_selection(
 }
 
 fn validate_context_bound(request: &TextMechanicsRequest<'_>) -> Result<(), Error> {
-    let prompt = u64::try_from(request.prompt.len())
-        .map_err(|_| Error::Invalid("aggregate prompt length exceeds u64".to_owned()))?;
+    let prompt = u64::try_from(request.prompt.len()).map_err(|_out_of_range| {
+        Error::Invalid("aggregate prompt length exceeds u64".to_owned())
+    })?;
     let initial = match request.resume {
         None => prompt,
         Some(TextMechanicsResume::Ordinary(snapshot)) => snapshot.receipt().position,

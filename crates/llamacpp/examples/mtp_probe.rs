@@ -11,6 +11,12 @@
 //!           [--max-tokens N] [--threads N]
 //! ```
 
+#![expect(
+    clippy::print_stderr,
+    clippy::disallowed_methods,
+    reason = "this example prints its result"
+)]
+
 use std::io::{self, Write as _};
 use std::num::NonZeroU32;
 
@@ -28,7 +34,10 @@ const USAGE: &str = "usage: mtp_probe MODEL.gguf PROMPT [--cpu] [--ctx N] [--bat
                      [--draft N] [--max-tokens N] [--threads N]";
 
 /// Token counts here are far below 2^52, so the cast is exact.
-#[allow(clippy::cast_precision_loss)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a displayed rate tolerates the rounding of a token count"
+)]
 fn report(output: &SpeculativeGenerationOutput, prompt_tokens: usize, wall_millis: f64) {
     let generated = output.generation.tokens.len();
     eprintln!(
@@ -45,11 +54,17 @@ fn report(output: &SpeculativeGenerationOutput, prompt_tokens: usize, wall_milli
     );
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut arguments = std::env::args().skip(1);
-    let model_path = arguments.next().ok_or(USAGE)?;
-    let prompt_text = arguments.next().ok_or(USAGE)?;
+struct ProbeOptions {
+    cpu: bool,
+    verbose: bool,
+    draft_tokens: u32,
+    max_tokens: u32,
+    session: SessionOptions,
+}
 
+fn parse_options(
+    mut arguments: impl Iterator<Item = String>,
+) -> Result<ProbeOptions, Box<dyn std::error::Error>> {
     let mut cpu = false;
     let mut verbose = false;
     let mut context_size = 4_096_u32;
@@ -89,6 +104,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         threads,
         ..SessionOptions::default()
     };
+    Ok(ProbeOptions {
+        cpu,
+        verbose,
+        draft_tokens,
+        max_tokens,
+        session,
+    })
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut arguments = std::env::args().skip(1);
+    let model_path = arguments.next().ok_or(USAGE)?;
+    let prompt_text = arguments.next().ok_or(USAGE)?;
+
+    let ProbeOptions {
+        cpu,
+        verbose,
+        draft_tokens,
+        max_tokens,
+        session,
+    } = parse_options(arguments)?;
+    let SessionOptions {
+        context_size,
+        batch_size,
+        threads,
+        ..
+    } = session;
     let model_options = if cpu {
         ModelOptions {
             gpu_layers: 0,

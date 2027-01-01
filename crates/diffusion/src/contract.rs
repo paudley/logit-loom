@@ -327,7 +327,7 @@ impl StepContext {
             ));
         }
         let step_index_u32 = u32::try_from(step_index)
-            .map_err(|_| CoreError::invalid("diffusion step", "index exceeds u32"))?;
+            .map_err(|_out_of_range| CoreError::invalid("diffusion step", "index exceeds u32"))?;
         Ok(Self {
             plan: plan.digest()?,
             step_index: step_index_u32,
@@ -345,8 +345,9 @@ impl StepContext {
     pub fn validate_for(&self, plan: &DiffusionPlan) -> Result<(), CoreError> {
         let expected = Self::for_plan(
             plan,
-            usize::try_from(self.step_index)
-                .map_err(|_| CoreError::invalid("diffusion step", "index exceeds usize"))?,
+            usize::try_from(self.step_index).map_err(|_out_of_range| {
+                CoreError::invalid("diffusion step", "index exceeds usize")
+            })?,
         )?;
         if *self != expected {
             return Err(CoreError::invalid(
@@ -522,13 +523,13 @@ impl PipelineReceipt {
                 "aggregate accounting is inconsistent",
             ));
         }
-        let failed = self
-            .failed_stage
-            .map(usize::try_from)
-            .transpose()
-            .map_err(|_| {
-                CoreError::invalid("diffusion pipeline receipt", "failed stage exceeds usize")
-            })?;
+        let failed =
+            self.failed_stage
+                .map(usize::try_from)
+                .transpose()
+                .map_err(|_out_of_range| {
+                    CoreError::invalid("diffusion pipeline receipt", "failed stage exceeds usize")
+                })?;
         if failed.is_some_and(|index| index >= self.stages.len()) {
             return Err(CoreError::invalid(
                 "diffusion pipeline receipt",

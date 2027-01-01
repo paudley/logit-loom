@@ -167,7 +167,7 @@ impl Pipeline {
     pub fn apply(&mut self, context: &StepContext, state: &mut [f32]) -> Result<()> {
         self.validate_call(context, state)?;
         let elements = u64::try_from(state.len())
-            .map_err(|_| Error::Incompatible("state length exceeds u64".to_owned()))?;
+            .map_err(|_out_of_range| Error::Incompatible("state length exceeds u64".to_owned()))?;
         self.receipt.elements_copied = self
             .receipt
             .elements_copied
@@ -220,7 +220,7 @@ impl Pipeline {
                 .count();
             stage_receipt.elements_changed = stage_receipt
                 .elements_changed
-                .checked_add(u64::try_from(changed).map_err(|_| {
+                .checked_add(u64::try_from(changed).map_err(|_out_of_range| {
                     Error::Incompatible("changed-element count exceeds u64".to_owned())
                 })?)
                 .ok_or_else(|| {
@@ -265,8 +265,9 @@ impl Pipeline {
                 "step plan, shape, dtype, layout, or device differs".to_owned(),
             ));
         }
-        let expected = usize::try_from(self.tensor.elements()?)
-            .map_err(|_| Error::Incompatible("tensor element count exceeds usize".to_owned()))?;
+        let expected = usize::try_from(self.tensor.elements()?).map_err(|_out_of_range| {
+            Error::Incompatible("tensor element count exceeds usize".to_owned())
+        })?;
         if state.len() != expected {
             return Err(Error::Incompatible(format!(
                 "state contains {} elements; expected {expected}",
@@ -289,10 +290,10 @@ impl Pipeline {
     }
 
     fn record_failure(&mut self, index: usize, failure: InterventionFailure) -> Result<()> {
-        self.receipt.failed_stage = Some(
-            u32::try_from(index)
-                .map_err(|_| Error::Incompatible("stage index exceeds u32".to_owned()))?,
-        );
+        self.receipt.failed_stage =
+            Some(u32::try_from(index).map_err(|_out_of_range| {
+                Error::Incompatible("stage index exceeds u32".to_owned())
+            })?);
         self.receipt.stages[index].failure = Some(failure);
         Ok(())
     }
@@ -399,7 +400,8 @@ impl Intervention for ChannelBias {
             .ok_or_else(|| "channel stride overflowed".to_owned())?;
         let dimension = self.tensor.shape[self.axis];
         for (flat, value) in state.iter_mut().enumerate() {
-            let flat = u64::try_from(flat).map_err(|_| "flat index exceeds u64".to_owned())?;
+            let flat =
+                u64::try_from(flat).map_err(|_out_of_range| "flat index exceeds u64".to_owned())?;
             if (flat / stride) % dimension == self.channel {
                 *value += self.delta;
             }

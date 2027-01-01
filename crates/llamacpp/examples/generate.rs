@@ -2,6 +2,8 @@
 
 //! Generates exact output bytes with a caller-supplied local model.
 
+#![expect(clippy::disallowed_methods, reason = "this example prints its result")]
+
 use std::io::{self, Write as _};
 
 use logit_loom::{GenerationPlan, SamplingPlan};
@@ -16,11 +18,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .next()
         .ok_or("usage: generate MODEL.gguf PROMPT [MAX_TOKENS]")?
         .into_string()
-        .map_err(|_| "prompt must be valid UTF-8")?;
+        .map_err(|_not_utf8| "prompt must be valid UTF-8")?;
     let max_tokens = match arguments.next() {
         Some(v) => v
             .into_string()
-            .map_err(|_| "MAX_TOKENS must be UTF-8")?
+            .map_err(|_not_utf8| "MAX_TOKENS must be UTF-8")?
             .parse()?,
         None => 64,
     };

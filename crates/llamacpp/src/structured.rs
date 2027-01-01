@@ -109,6 +109,15 @@ pub struct InstalledByteFeedback {
     implementation: Box<dyn ByteFeedback>,
 }
 
+impl fmt::Debug for InstalledByteFeedback {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("InstalledByteFeedback")
+            .field("identity", &self.identity)
+            .finish_non_exhaustive()
+    }
+}
+
 impl InstalledByteFeedback {
     /// Binds one implementation to an exact installed identity.
     pub fn new(
@@ -128,6 +137,7 @@ impl InstalledByteFeedback {
 }
 
 /// Read-only authoritative validation input.
+#[derive(Debug)]
 pub struct StructuredValidationContext<'a> {
     /// Exact source schema or constraint identity.
     pub constraints: &'a Digest,
@@ -137,6 +147,7 @@ pub struct StructuredValidationContext<'a> {
 
 /// Authoritative mechanical validation output before evidence bytes are
 /// reduced to digests.
+#[derive(Debug)]
 pub struct StructuredValidationOutcome {
     /// Conforming or rejected disposition.
     pub status: StructuredValidationStatusV1,
@@ -194,6 +205,15 @@ pub struct InstalledStructuredValidator {
     implementation: Box<dyn StructuredValidator>,
 }
 
+impl fmt::Debug for InstalledStructuredValidator {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("InstalledStructuredValidator")
+            .field("identity", &self.identity)
+            .finish_non_exhaustive()
+    }
+}
+
 impl InstalledStructuredValidator {
     /// Binds one implementation to an exact installed identity.
     pub fn new(
@@ -232,15 +252,16 @@ impl TokenizerTable {
                 "structured vocabulary exceeds {MAX_STRUCTURED_CANDIDATES} tokens"
             )));
         }
-        let mut entries = Vec::with_capacity(
-            usize::try_from(vocabulary)
-                .map_err(|_| Error::Invalid("vocabulary size exceeds usize".to_owned()))?,
-        );
+        let mut entries =
+            Vec::with_capacity(usize::try_from(vocabulary).map_err(|_out_of_range| {
+                Error::Invalid("vocabulary size exceeds usize".to_owned())
+            })?);
         let mut identities = Vec::with_capacity(entries.capacity());
         let mut aggregate_bytes = 0_usize;
         for raw in 0..vocabulary {
-            let raw = i32::try_from(raw)
-                .map_err(|_| Error::Invalid("vocabulary token exceeds i32".to_owned()))?;
+            let raw = i32::try_from(raw).map_err(|_out_of_range| {
+                Error::Invalid("vocabulary token exceeds i32".to_owned())
+            })?;
             let token = TokenId::new(raw)?;
             let piece = model.token_piece(token)?;
             aggregate_bytes = aggregate_bytes.checked_add(piece.len()).ok_or_else(|| {
@@ -255,8 +276,9 @@ impl TokenizerTable {
             identities.push((
                 token,
                 Digest::of_bytes("structured-token-piece-v1", &piece),
-                u64::try_from(piece.len())
-                    .map_err(|_| Error::Invalid("structured token piece exceeds u64".to_owned()))?,
+                u64::try_from(piece.len()).map_err(|_out_of_range| {
+                    Error::Invalid("structured token piece exceeds u64".to_owned())
+                })?,
                 end_of_generation,
             ));
             entries.push(TokenMetadata {
@@ -271,7 +293,7 @@ impl TokenizerTable {
 
     fn get(&self, token: TokenId) -> Result<&TokenMetadata, Error> {
         let index = usize::try_from(token.get())
-            .map_err(|_| Error::Invalid("token identifier exceeds usize".to_owned()))?;
+            .map_err(|_out_of_range| Error::Invalid("token identifier exceeds usize".to_owned()))?;
         let metadata = self.entries.get(index).ok_or_else(|| {
             Error::Incompatible("candidate token is absent from tokenizer table".to_owned())
         })?;
@@ -314,6 +336,19 @@ pub struct StructuredProjectionController<'borrow, 'model> {
     validator: InstalledStructuredValidator,
     attempts: Vec<StructuredAttemptReceiptV1>,
     terminal: Option<StructuredProjectionReceiptV1>,
+}
+
+impl fmt::Debug for StructuredProjectionController<'_, '_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("StructuredProjectionController")
+            .field("session", &self.session)
+            .field("boundary_identity", &self.boundary_identity)
+            .field("feedback", &self.feedback)
+            .field("validator", &self.validator)
+            .field("attempts", &self.attempts.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'borrow, 'model> StructuredProjectionController<'borrow, 'model> {
@@ -405,7 +440,7 @@ impl<'borrow, 'model> StructuredProjectionController<'borrow, 'model> {
     /// Returns before mutation for component/pipeline/observer mismatch or
     /// exhausted attempts. Callback/native failures restore the boundary when
     /// possible; failed restoration poisons the session.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one explicit attempt keeps restore, validation, disposition, and receipt commit adjacent"
     )]
@@ -419,8 +454,9 @@ impl<'borrow, 'model> StructuredProjectionController<'borrow, 'model> {
                 "structured projection already selected a terminal attempt".to_owned(),
             ));
         }
-        let attempt = u32::try_from(self.attempts.len())
-            .map_err(|_| Error::Invalid("structured attempt count exceeds u32".to_owned()))?;
+        let attempt = u32::try_from(self.attempts.len()).map_err(|_out_of_range| {
+            Error::Invalid("structured attempt count exceeds u32".to_owned())
+        })?;
         if attempt >= self.plan.maximum_attempts {
             return Err(Error::Invalid(
                 "structured projection exhausted its explicit attempt bound".to_owned(),
@@ -620,8 +656,7 @@ impl<'borrow, 'model> StructuredProjectionController<'borrow, 'model> {
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
+#[expect(
     clippy::too_many_lines,
     reason = "one auditable loop owns byte feedback, native admission, callbacks, and receipts"
 )]
@@ -637,8 +672,10 @@ fn generate_attempt(
     let generation = &plan.generation.generation;
     let initial_position = session.position;
     let initial_tokens = structured_tokens_digest(&session.token_history)?;
-    let initial_token_count = u64::try_from(session.token_history.len())
-        .map_err(|_| Error::Invalid("initial structured token count exceeds u64".to_owned()))?;
+    let initial_token_count =
+        u64::try_from(session.token_history.len()).map_err(|_out_of_range| {
+            Error::Invalid("initial structured token count exceeds u64".to_owned())
+        })?;
     if let Some(active) = pipeline.as_deref_mut() {
         active.begin(&session.token_history)?;
     }
@@ -726,7 +763,7 @@ fn generate_attempt(
         if let Some(index) = matching_stop(&generation.stops, &output_bytes) {
             finish = GenerationFinish::StopSequence {
                 index: u32::try_from(index)
-                    .map_err(|_| Error::Invalid("stop index exceeds u32".to_owned()))?,
+                    .map_err(|_out_of_range| Error::Invalid("stop index exceeds u32".to_owned()))?,
             };
             break;
         }
@@ -745,10 +782,12 @@ fn generate_attempt(
     let generation_receipt = GenerationReceipt {
         plan: plan.generation.digest()?,
         initial_position,
-        admitted_tokens: u32::try_from(output_tokens.len())
-            .map_err(|_| Error::Invalid("structured token accounting exceeds u32".to_owned()))?,
-        admitted_bytes: u64::try_from(output_bytes.len())
-            .map_err(|_| Error::Invalid("structured byte accounting exceeds u64".to_owned()))?,
+        admitted_tokens: u32::try_from(output_tokens.len()).map_err(|_out_of_range| {
+            Error::Invalid("structured token accounting exceeds u32".to_owned())
+        })?,
+        admitted_bytes: u64::try_from(output_bytes.len()).map_err(|_out_of_range| {
+            Error::Invalid("structured byte accounting exceeds u64".to_owned())
+        })?,
         final_position: session.position,
         finish,
         transform_receipt,
@@ -762,10 +801,12 @@ fn generate_attempt(
         initial_tokens,
         initial_token_count,
         output: structured_output_digest(&output_bytes),
-        output_bytes: u32::try_from(output_bytes.len())
-            .map_err(|_| Error::Invalid("structured output bytes exceed u32".to_owned()))?,
-        accepted_tokens: u32::try_from(output_tokens.len())
-            .map_err(|_| Error::Invalid("structured output tokens exceed u32".to_owned()))?,
+        output_bytes: u32::try_from(output_bytes.len()).map_err(|_out_of_range| {
+            Error::Invalid("structured output bytes exceed u32".to_owned())
+        })?,
+        accepted_tokens: u32::try_from(output_tokens.len()).map_err(|_out_of_range| {
+            Error::Invalid("structured output tokens exceed u32".to_owned())
+        })?,
         steps,
         final_state,
         complete: feedback_complete(feedback)?,
@@ -781,7 +822,7 @@ fn generate_attempt(
     ))
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "candidate selection and transactional feedback remain one pre-native boundary"
@@ -798,23 +839,22 @@ fn sample_with_feedback(
     pipeline: Option<&mut Pipeline>,
 ) -> Result<(TokenId, ByteFeedbackStepReceiptV1), Error> {
     let mut logits = catch_unwind(AssertUnwindSafe(|| session.context.get_logits().to_vec()))
-        .map_err(|_| Error::Native("llama.cpp logits were unavailable".to_owned()))?;
+        .map_err(|_panicked| Error::Native("llama.cpp logits were unavailable".to_owned()))?;
     let indices = selected_indices(mode, &logits);
     if indices.is_empty() {
         return Err(Error::Invalid(
             "structured candidate exposure selected no finite logits".to_owned(),
         ));
     }
-    let candidate_tokens =
-        indices
-            .iter()
-            .map(|index| {
-                TokenId::new(i32::try_from(*index).map_err(|_| {
-                    Error::Native("structured candidate token exceeds i32".to_owned())
-                })?)
-                .map_err(Error::from)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+    let candidate_tokens = indices
+        .iter()
+        .map(|index| {
+            TokenId::new(i32::try_from(*index).map_err(|_out_of_range| {
+                Error::Native("structured candidate token exceeds i32".to_owned())
+            })?)
+            .map_err(Error::from)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut working = indices
         .iter()
         .map(|index| logits[*index])
@@ -880,8 +920,9 @@ fn sample_with_feedback(
         .into_iter()
         .enumerate()
         .map(|(index, logit)| {
-            let token = i32::try_from(index)
-                .map_err(|_| Error::Native("vocabulary token exceeds i32".to_owned()))?;
+            let token = i32::try_from(index).map_err(|_out_of_range| {
+                Error::Native("vocabulary token exceeds i32".to_owned())
+            })?;
             Ok(LlamaTokenData::new(LlamaToken::new(token), logit, 0.0))
         })
         .collect::<Result<Vec<_>, Error>>()?;
@@ -894,17 +935,18 @@ fn sample_with_feedback(
     let receipt = ByteFeedbackStepReceiptV1 {
         step,
         accepted_tokens: step,
-        output_bytes: u32::try_from(output.len())
-            .map_err(|_| Error::Invalid("structured output prefix exceeds u32".to_owned()))?,
+        output_bytes: u32::try_from(output.len()).map_err(|_out_of_range| {
+            Error::Invalid("structured output prefix exceeds u32".to_owned())
+        })?,
         output_prefix,
         state,
         candidate_tokens: u32::try_from(candidate_tokens.len())
-            .map_err(|_| Error::Invalid("candidate count exceeds u32".to_owned()))?,
+            .map_err(|_out_of_range| Error::Invalid("candidate count exceeds u32".to_owned()))?,
         eligible_candidates,
         allowed_candidates: u32::try_from(allowed.len())
-            .map_err(|_| Error::Invalid("allowed count exceeds u32".to_owned()))?,
+            .map_err(|_out_of_range| Error::Invalid("allowed count exceeds u32".to_owned()))?,
         rejected_candidates: u32::try_from(rejected.len())
-            .map_err(|_| Error::Invalid("rejected count exceeds u32".to_owned()))?,
+            .map_err(|_out_of_range| Error::Invalid("rejected count exceeds u32".to_owned()))?,
         allowed_tokens: structured_tokens_digest(&allowed)?,
         rejected_tokens: structured_tokens_digest(&rejected)?,
     };

@@ -147,7 +147,7 @@ fn expected_applications(
             }
             expected.push(ExpectedApplication {
                 stage: stage.stage,
-                operator: u16::try_from(operator).map_err(|_| {
+                operator: u16::try_from(operator).map_err(|_out_of_range| {
                     Error::Incompatible(
                         "model-block operator index exceeds receipt bounds".to_owned(),
                     )
@@ -218,7 +218,7 @@ fn transition_bitmap(steps: &StepSelector, step_count: usize) -> Result<Vec<u64>
     let mut words = Vec::new();
     words
         .try_reserve_exact(word_count)
-        .map_err(|_| Error::Allocation {
+        .map_err(|_refused| Error::Allocation {
             what: "model-block transition bitmap",
             bytes: (word_count as u64).saturating_mul(8),
         })?;
@@ -231,7 +231,7 @@ fn transition_bitmap(steps: &StepSelector, step_count: usize) -> Result<Vec<u64>
         }
         StepSelector::Exact { steps } => {
             for step in steps {
-                let step = usize::try_from(*step).map_err(|_| {
+                let step = usize::try_from(*step).map_err(|_out_of_range| {
                     Error::Incompatible("model-block transition exceeds usize".to_owned())
                 })?;
                 if step >= step_count {
@@ -271,7 +271,10 @@ mod tests {
         .unwrap()
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the fixture states every field of one plan and its receipts"
+    )]
     fn fixture(
         scale: f32,
         steps: StepSelector,

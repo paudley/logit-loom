@@ -138,10 +138,11 @@ fn top_indices(row: &[f32], n: usize, scratch: &mut Vec<u32>) -> Vec<usize> {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
-    clippy::cast_sign_loss
+    clippy::cast_sign_loss,
+    reason = "test rows are short, and their indexes and values fit every type used"
 )]
 mod tests {
     use super::*;

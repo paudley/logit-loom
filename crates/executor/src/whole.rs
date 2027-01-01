@@ -199,8 +199,9 @@ impl WholeGenerationRequest {
                 "must contain at least one byte",
             ));
         }
-        let input_length = u64::try_from(input_bytes.len())
-            .map_err(|_| CoreError::invalid("whole generation input", "length exceeds u64"))?;
+        let input_length = u64::try_from(input_bytes.len()).map_err(|_out_of_range| {
+            CoreError::invalid("whole generation input", "length exceeds u64")
+        })?;
         if input_specification.byte_length != input_length {
             return Err(CoreError::invalid(
                 "whole generation input",
@@ -214,8 +215,10 @@ impl WholeGenerationRequest {
             ));
         }
         let input_content = Digest::of_bytes("whole-generation-input-content-v1", &input_bytes);
-        let maximum_output_bytes_u64 = u64::try_from(maximum_output_bytes)
-            .map_err(|_| CoreError::invalid("whole generation output bound", "exceeds u64"))?;
+        let maximum_output_bytes_u64 =
+            u64::try_from(maximum_output_bytes).map_err(|_out_of_range| {
+                CoreError::invalid("whole generation output bound", "exceeds u64")
+            })?;
         let identity = Digest::of_serializable(
             identity_domain,
             &WholeGenerationRequestIdentity {
@@ -359,8 +362,9 @@ impl WholeGenerationOutput {
             ));
         }
         let output_identity = Digest::of_bytes("whole-generation-output-v1", &bytes);
-        let byte_length = u64::try_from(bytes.len())
-            .map_err(|_| CoreError::invalid("whole generation output", "length exceeds u64"))?;
+        let byte_length = u64::try_from(bytes.len()).map_err(|_out_of_range| {
+            CoreError::invalid("whole generation output", "length exceeds u64")
+        })?;
         let specification = BufferSpec::new(output_identity.clone(), byte_length, media_type)?;
         let receipt = WholeGenerationReceipt {
             request: request.identity.clone(),
@@ -534,7 +538,7 @@ mod tests {
         error::Error,
         fmt,
         sync::{
-            Arc, Mutex,
+            Arc, Mutex, PoisonError,
             atomic::{AtomicBool, Ordering},
         },
     };
@@ -733,14 +737,14 @@ mod tests {
             mut self,
             durability: DurabilityReceipt,
         ) -> Result<WholeGenerationCommitReceipt, Self::Error> {
-            *self.state.lock().unwrap() = FakeState::Committed;
+            *self.state.lock().unwrap_or_else(PoisonError::into_inner) = FakeState::Committed;
             let receipt = WholeGenerationCommitReceipt::confirmed(&self.output, &durability);
             self.state = Arc::new(Mutex::new(FakeState::Committed));
             Ok(receipt)
         }
 
         fn abort(mut self) -> Result<(), Self::Error> {
-            *self.state.lock().unwrap() = FakeState::Aborted;
+            *self.state.lock().unwrap_or_else(PoisonError::into_inner) = FakeState::Aborted;
             self.state = Arc::new(Mutex::new(FakeState::Aborted));
             Ok(())
         }
@@ -786,7 +790,7 @@ mod tests {
                 b"ok".to_vec(),
                 Vec::new(),
             )
-            .unwrap();
+            .map_err(|_error| FakeError(WholeGenerationFailure::Protocol))?;
             Ok(FakePending {
                 output,
                 state: Arc::clone(&self.state),

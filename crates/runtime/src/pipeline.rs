@@ -31,6 +31,7 @@ struct TokenBiasIdentity {
 /// Built-in stages receive deterministic versioned implementation identities.
 /// Custom stages require the caller to supply an identity that binds the
 /// implementation and its configuration.
+#[derive(Debug)]
 pub struct PipelineBuilder {
     mode: CandidateMode,
     max_steps: u32,
@@ -85,7 +86,7 @@ impl PipelineBuilder {
     pub fn rank_bias(mut self, rank: usize, bias: f32) -> Result<Self> {
         self.ensure_stage_capacity()?;
         let transform = RankBias::new(rank, bias)?;
-        let rank = u64::try_from(rank).map_err(|_| {
+        let rank = u64::try_from(rank).map_err(|_out_of_range| {
             Error::from(CoreError::invalid(
                 "rank bias",
                 "rank exceeds the portable u64 identity representation",

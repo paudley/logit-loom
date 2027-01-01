@@ -13,6 +13,8 @@
 //!     [--max-tokens N] [--repeat N] [--native-logs on|off]
 //! ```
 
+#![expect(clippy::print_stdout, reason = "this example prints its result")]
+
 use std::fs;
 use std::num::NonZeroU32;
 use std::time::Instant;
@@ -44,12 +46,14 @@ fn parse_arguments() -> Result<Arguments, Box<dyn std::error::Error>> {
     let mut repeat = 1;
     let mut native_logs = false;
     while let Some(flag) = arguments.next() {
-        let flag = flag.into_string().map_err(|_| "flags must be UTF-8")?;
+        let flag = flag
+            .into_string()
+            .map_err(|_not_utf8| "flags must be UTF-8")?;
         let value = arguments
             .next()
             .ok_or_else(|| format!("{flag} requires a value"))?
             .into_string()
-            .map_err(|_| "flag values must be UTF-8")?;
+            .map_err(|_not_utf8| "flag values must be UTF-8")?;
         match flag.as_str() {
             "--prompt-file" => prompt = Some(fs::read_to_string(value)?),
             "--prompt" => prompt = Some(value),
@@ -99,7 +103,10 @@ fn parse_arguments() -> Result<Arguments, Box<dyn std::error::Error>> {
 }
 
 /// Token counts here are far below 2^52, so the cast is exact.
-#[allow(clippy::cast_precision_loss)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a displayed rate tolerates the rounding of a token count"
+)]
 fn tokens_per_second(count: u64, millis: f64) -> f64 {
     count as f64 / millis * 1_000.0
 }

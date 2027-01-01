@@ -50,6 +50,7 @@ impl<'model> LoomSession<'model> {
 
 /// High-level session while one `LoRA` remains active.
 #[must_use = "retain the scope while LoRA should remain active and call clear to observe cleanup"]
+#[derive(Debug)]
 pub struct LoraSession<'scope, 'model> {
     model: &'model Model,
     inner: LoraScope<'scope, 'model>,
@@ -179,6 +180,7 @@ impl<'model> LoraSession<'_, 'model> {
 
 /// High-level session while one control vector remains active.
 #[must_use = "retain the scope while the vector should remain active and call clear to observe cleanup"]
+#[derive(Debug)]
 pub struct ControlVectorSession<'scope, 'model> {
     model: &'model Model,
     inner: ControlVectorScope<'scope, 'model>,

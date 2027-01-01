@@ -39,12 +39,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .next()
         .ok_or("usage: causal_circuit_breaker MODEL.gguf PROMPT ADMITTED_TOKENS")?
         .into_string()
-        .map_err(|_| "prompt must be valid UTF-8")?;
+        .map_err(|_not_utf8| "prompt must be valid UTF-8")?;
     let break_after = arguments
         .next()
         .ok_or("usage: causal_circuit_breaker MODEL.gguf PROMPT ADMITTED_TOKENS")?
         .into_string()
-        .map_err(|_| "ADMITTED_TOKENS must be valid UTF-8")?
+        .map_err(|_not_utf8| "ADMITTED_TOKENS must be valid UTF-8")?
         .parse::<u32>()?;
     if arguments.next().is_some() {
         return Err("usage: causal_circuit_breaker MODEL.gguf PROMPT ADMITTED_TOKENS".into());

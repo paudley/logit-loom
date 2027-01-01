@@ -2,6 +2,8 @@
 
 //! Restores one prompt checkpoint to produce two independently sampled branches.
 
+#![expect(clippy::disallowed_methods, reason = "this example prints its result")]
+
 use std::io::{self, Write as _};
 
 use logit_loom_runtime::{
@@ -23,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .next()
         .ok_or("usage: branch MODEL.gguf PROMPT")?
         .into_string()
-        .map_err(|_| "prompt must be valid UTF-8")?;
+        .map_err(|_not_utf8| "prompt must be valid UTF-8")?;
 
     let loom = Loom::load(
         model_path,

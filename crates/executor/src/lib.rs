@@ -135,7 +135,7 @@ impl<'a> InputBuffer<'a> {
     pub fn new(specification: &'a BufferSpec, bytes: &'a [u8]) -> Result<Self, CoreError> {
         specification.validate()?;
         let actual = u64::try_from(bytes.len())
-            .map_err(|_| CoreError::invalid("executor input length", "exceeds u64"))?;
+            .map_err(|_out_of_range| CoreError::invalid("executor input length", "exceeds u64"))?;
         if actual != specification.byte_length {
             return Err(CoreError::invalid(
                 "executor input length",
@@ -176,7 +176,7 @@ impl<'a> OutputBuffer<'a> {
     pub fn new(specification: &'a BufferSpec, bytes: &'a mut [u8]) -> Result<Self, CoreError> {
         specification.validate()?;
         let actual = u64::try_from(bytes.len())
-            .map_err(|_| CoreError::invalid("executor output length", "exceeds u64"))?;
+            .map_err(|_out_of_range| CoreError::invalid("executor output length", "exceeds u64"))?;
         if actual != specification.byte_length {
             return Err(CoreError::invalid(
                 "executor output length",

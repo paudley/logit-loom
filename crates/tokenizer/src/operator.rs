@@ -373,7 +373,7 @@ pub(crate) fn validate_source(source: &[u8]) -> Result<&str, TokenizationError> 
         ));
     }
     std::str::from_utf8(source)
-        .map_err(|_| TokenizationError::Invalid("source must be valid UTF-8".to_owned()))
+        .map_err(|_not_utf8| TokenizationError::Invalid("source must be valid UTF-8".to_owned()))
 }
 
 /// Validates stable, in-range token offsets.
@@ -391,10 +391,11 @@ pub(crate) fn validate_spans(
             limit: MAX_TOKENS_PER_ROW,
         });
     }
-    let source_len = u32::try_from(source_len).map_err(|_| TokenizationError::Bound {
-        field: "source bytes",
-        limit: MAX_ROW_BYTES,
-    })?;
+    let source_len =
+        u32::try_from(source_len).map_err(|_out_of_range| TokenizationError::Bound {
+            field: "source bytes",
+            limit: MAX_ROW_BYTES,
+        })?;
     let mut prior_start = 0_u32;
     for span in spans {
         if span.start > span.end || span.end > source_len || span.start < prior_start {

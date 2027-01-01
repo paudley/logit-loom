@@ -2,6 +2,8 @@
 
 //! Shared path-safe output and report helpers for image experiments.
 
+#![expect(clippy::disallowed_methods, reason = "this example prints its result")]
+
 use std::{
     fs::{self, OpenOptions},
     io::{self, BufWriter, Write as _},
@@ -195,7 +197,7 @@ pub(crate) fn run_identities(
 pub(crate) fn parse_threads(value: std::ffi::OsString) -> Result<u32, Box<dyn std::error::Error>> {
     let value = value
         .into_string()
-        .map_err(|_| "thread count must be valid UTF-8")?;
+        .map_err(|_not_utf8| "thread count must be valid UTF-8")?;
     let threads = value.parse::<u32>()?;
     if threads == 0 {
         return Err("thread count must be positive".into());

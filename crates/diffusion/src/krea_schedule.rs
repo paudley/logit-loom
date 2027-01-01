@@ -42,7 +42,7 @@ impl KreaDiscreteFlowScheduleV1 {
 
         // The step count is a 16-bit integer in this schedule's identity and its
         // exact `f32` arithmetic: a format property, not a chosen bound.
-        let bounded_steps = u16::try_from(steps).map_err(|_| {
+        let bounded_steps = u16::try_from(steps).map_err(|_out_of_range| {
             Error::Contract(CoreError::invalid(
                 "Krea discrete-flow schedule",
                 "steps exceed the 16-bit schedule step width",
