@@ -8,6 +8,8 @@ include breaking API changes.
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-01
+
 ### Added
 
 - Each crate with serialized contracts holds a test of their recorded JSON
