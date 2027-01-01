@@ -720,6 +720,7 @@ name = "logit-loom"
 version = "0.3.0"
 dependencies = [
  "logit-loom-core",
+ "serde_json",
  "thiserror",
  "wide",
 ]
@@ -751,6 +752,7 @@ version = "0.3.0"
 dependencies = [
  "blake3",
  "libloading 0.9.1",
+ "logit-loom-core",
  "logit-loom-diffusion",
  "logit-loom-executor",
  "logit-loom-models",
@@ -777,6 +779,7 @@ dependencies = [
  "llama-cpp-4",
  "llama-cpp-sys-4",
  "logit-loom",
+ "serde_json",
  "thiserror",
 ]
 

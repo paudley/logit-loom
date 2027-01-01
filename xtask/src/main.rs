@@ -412,9 +412,126 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::{
+        error::Error as StdError,
+        io,
+        path::{Path, PathBuf},
+    };
 
-    use super::{format_bytes, parse_fetch_options};
+    use logit_loom_models::{AcquisitionReportError, ArtifactError, CatalogError};
+
+    use super::{AcquireError, Error, format_bytes, parse_fetch_options};
+
+    fn shows(error: &dyn StdError, message: &str, source: Option<&str>) {
+        assert_eq!(error.to_string(), message);
+        assert_eq!(
+            error.source().map(ToString::to_string).as_deref(),
+            source,
+            "source of {message}"
+        );
+    }
+
+    #[test]
+    fn command_errors_keep_their_text_and_source() {
+        shows(
+            &Error::Usage("missing command".to_owned()),
+            &format!("missing command\n\n{}", super::USAGE),
+            None,
+        );
+        shows(
+            &Error::AcceptanceReport("digest".to_owned()),
+            "invalid retained acceptance report: digest",
+            None,
+        );
+        shows(
+            &Error::from(CatalogError::Invalid("slug".to_owned())),
+            "invalid model catalog: slug",
+            None,
+        );
+        shows(
+            &Error::from(AcquisitionReportError::Invalid("slug".to_owned())),
+            "invalid model acquisition report: slug",
+            None,
+        );
+        shows(
+            &Error::from(ArtifactError::Read {
+                path: PathBuf::from("m"),
+                source: io::Error::other("gone"),
+            }),
+            "failed to read artifact m: gone",
+            Some("gone"),
+        );
+        shows(
+            &Error::from(AcquireError::Read {
+                path: PathBuf::from("m"),
+                source: io::Error::other("gone"),
+            }),
+            "failed to read artifact m: gone",
+            Some("gone"),
+        );
+    }
+
+    #[test]
+    fn acquisition_errors_keep_their_text_and_source() {
+        let path = || PathBuf::from("m");
+        let gone = || io::Error::other("gone");
+        for (error, message, source) in [
+            (
+                AcquireError::CreateDirectory {
+                    path: path(),
+                    source: gone(),
+                },
+                "failed to create model directory m: gone",
+                Some("gone"),
+            ),
+            (
+                AcquireError::Invoke(gone()),
+                "failed to invoke the `hf` CLI: gone",
+                None,
+            ),
+            (
+                AcquireError::Download {
+                    repository: "r".to_owned(),
+                    status: "2".to_owned(),
+                },
+                "`hf` failed while downloading r with status 2",
+                None,
+            ),
+            (
+                AcquireError::Missing(path()),
+                "expected artifact is missing: m",
+                None,
+            ),
+            (
+                AcquireError::Metadata {
+                    path: path(),
+                    source: gone(),
+                },
+                "failed to inspect artifact m: gone",
+                Some("gone"),
+            ),
+            (
+                AcquireError::Size {
+                    path: path(),
+                    actual: 1,
+                    expected: 2,
+                },
+                "artifact m has 1 bytes; expected 2",
+                None,
+            ),
+            (
+                AcquireError::Digest {
+                    path: path(),
+                    actual: "aa".to_owned(),
+                    expected: "bb".to_owned(),
+                },
+                "artifact m has SHA-256 aa; expected bb",
+                None,
+            ),
+        ] {
+            shows(&error, message, source);
+        }
+    }
 
     #[test]
     fn fetch_dry_run_options_are_explicit() {
