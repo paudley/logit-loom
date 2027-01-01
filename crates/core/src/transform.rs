@@ -224,11 +224,13 @@ impl PipelineReceipt {
         }
 
         let maximum_stage_invocations = self.invocations.saturating_add(1);
-        let failed_stage = self
-            .failed_stage
-            .map(usize::try_from)
-            .transpose()
-            .map_err(|_| CoreError::invalid("pipeline receipt", "failed stage exceeds usize"))?;
+        let failed_stage =
+            self.failed_stage
+                .map(usize::try_from)
+                .transpose()
+                .map_err(|_out_of_range| {
+                    CoreError::invalid("pipeline receipt", "failed stage exceeds usize")
+                })?;
         if failed_stage.is_some_and(|index| index >= self.stages.len()) {
             return Err(CoreError::invalid(
                 "pipeline receipt",

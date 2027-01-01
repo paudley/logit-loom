@@ -67,12 +67,14 @@ impl std::fmt::Debug for LoraAdapter {
 
 impl LoraAdapter {
     /// Returns the adapter-file content identity.
+    #[must_use]
     pub const fn artifact_digest(&self) -> &Digest {
         &self.artifact
     }
 }
 
 /// One borrowed `LoRA` and its exact application scale.
+#[derive(Debug)]
 pub struct LoraApplication<'adapter> {
     adapter: &'adapter mut LoraAdapter,
     scale: f32,
@@ -166,8 +168,9 @@ impl ControlVector {
                 "control-vector values must be non-empty and finite".to_owned(),
             ));
         }
-        let width = usize::try_from(embedding_width)
-            .map_err(|_| Error::Invalid("control-vector width exceeds usize".to_owned()))?;
+        let width = usize::try_from(embedding_width).map_err(|_out_of_range| {
+            Error::Invalid("control-vector width exceeds usize".to_owned())
+        })?;
         if width == 0 || !values.len().is_multiple_of(width) {
             return Err(Error::Invalid(
                 "control-vector length must be divisible by embedding width".to_owned(),
@@ -196,6 +199,7 @@ impl ControlVector {
     }
 
     /// Returns the content-bound application contract.
+    #[must_use]
     pub const fn specification(&self) -> &ControlVectorSpec {
         &self.specification
     }
@@ -233,27 +237,7 @@ impl<'model> Session<'model> {
         }
 
         let position = self.position();
-        let mut active_loras = Vec::with_capacity(loras.len());
-        for selection in loras {
-            let specification = LoraSpec {
-                artifact: selection.adapter.artifact.clone(),
-                scale: selection.scale,
-            };
-            let resource = specification.digest()?;
-            let applied = SteeringReceipt {
-                kind: SteeringKind::Lora,
-                resource: resource.clone(),
-                action: SteeringAction::Applied,
-                position,
-            };
-            applied.digest()?;
-            active_loras.push(ActiveLora {
-                adapter: selection.adapter,
-                scale: selection.scale,
-                resource,
-                applied,
-            });
-        }
+        let mut active_loras = identify_loras(loras, position)?;
         let active_vector = vector
             .map(|vector| {
                 vector.validate_for_model(self.model)?;
@@ -376,7 +360,7 @@ impl<'model> Session<'model> {
         self.context
             .set_adapter_cvec(
                 &vector.values,
-                i32::try_from(specification.embedding_width).map_err(|_| {
+                i32::try_from(specification.embedding_width).map_err(|_out_of_range| {
                     Error::Invalid("control-vector embedding width exceeds i32".to_owned())
                 })?,
                 specification.layer_start,
@@ -414,6 +398,16 @@ pub struct SteeringScope<'scope, 'model> {
     loras: Vec<ActiveLora<'scope>>,
     vector: Option<ActiveControlVector<'scope>>,
     active: bool,
+}
+
+impl std::fmt::Debug for SteeringScope<'_, '_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SteeringScope")
+            .field("session", &self.session)
+            .field("active", &self.active)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'model> SteeringScope<'_, 'model> {
@@ -516,8 +510,20 @@ pub struct LoraScope<'scope, 'model> {
     active: bool,
 }
 
+impl std::fmt::Debug for LoraScope<'_, '_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LoraScope")
+            .field("session", &self.session)
+            .field("applied", &self.applied)
+            .field("active", &self.active)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'model> LoraScope<'_, 'model> {
     /// Returns the successful application receipt.
+    #[must_use]
     pub const fn applied_receipt(&self) -> &SteeringReceipt {
         &self.applied
     }
@@ -578,8 +584,20 @@ pub struct ControlVectorScope<'scope, 'model> {
     active: bool,
 }
 
+impl std::fmt::Debug for ControlVectorScope<'_, '_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ControlVectorScope")
+            .field("session", &self.session)
+            .field("applied", &self.applied)
+            .field("active", &self.active)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'model> ControlVectorScope<'_, 'model> {
     /// Returns the successful application receipt.
+    #[must_use]
     pub const fn applied_receipt(&self) -> &SteeringReceipt {
         &self.applied
     }
@@ -616,7 +634,7 @@ impl<'model> ControlVectorScope<'_, 'model> {
             .context
             .set_adapter_cvec(
                 &self.vector.neutral,
-                i32::try_from(specification.embedding_width).map_err(|_| {
+                i32::try_from(specification.embedding_width).map_err(|_out_of_range| {
                     Error::Invalid("control-vector embedding width exceeds i32".to_owned())
                 })?,
                 specification.layer_start,
@@ -640,26 +658,29 @@ impl Drop for ControlVectorScope<'_, '_> {
 
 impl ControlVector {
     pub(crate) fn validate_for_model(&self, model: &Model) -> Result<(), Error> {
-        let native_width = u32::try_from(model.native.n_embd())
-            .map_err(|_| Error::Native("model returned an invalid embedding width".to_owned()))?;
-        let native_layers = u32::try_from(model.native.n_layer())
-            .map_err(|_| Error::Native("model returned an invalid layer count".to_owned()))?;
+        let native_width = u32::try_from(model.native.n_embd()).map_err(|_out_of_range| {
+            Error::Native("model returned an invalid embedding width".to_owned())
+        })?;
+        let native_layers = u32::try_from(model.native.n_layer()).map_err(|_out_of_range| {
+            Error::Native("model returned an invalid layer count".to_owned())
+        })?;
         if native_layers < 2 || self.specification.embedding_width != native_width {
             return Err(Error::Incompatible(
                 "control-vector embedding width does not match the model".to_owned(),
             ));
         }
         let last_layer = i32::try_from(native_layers - 1)
-            .map_err(|_| Error::Native("model layer count exceeds i32".to_owned()))?;
+            .map_err(|_out_of_range| Error::Native("model layer count exceeds i32".to_owned()))?;
         if self.specification.layer_end > last_layer {
             return Err(Error::Incompatible(format!(
                 "control-vector layer end exceeds model layer {last_layer}"
             )));
         }
-        let width = usize::try_from(native_width)
-            .map_err(|_| Error::Native("model embedding width exceeds usize".to_owned()))?;
+        let width = usize::try_from(native_width).map_err(|_out_of_range| {
+            Error::Native("model embedding width exceeds usize".to_owned())
+        })?;
         let rows = usize::try_from(native_layers - 1)
-            .map_err(|_| Error::Native("model layer count exceeds usize".to_owned()))?;
+            .map_err(|_out_of_range| Error::Native("model layer count exceeds usize".to_owned()))?;
         let expected = width
             .checked_mul(rows)
             .ok_or_else(|| Error::Invalid("control-vector dimensions overflowed".to_owned()))?;
@@ -727,7 +748,7 @@ fn apply_control_vector(session: &mut Session<'_>, vector: &ControlVector) -> Re
         .context
         .set_adapter_cvec(
             &vector.values,
-            i32::try_from(specification.embedding_width).map_err(|_| {
+            i32::try_from(specification.embedding_width).map_err(|_out_of_range| {
                 Error::Invalid("control-vector embedding width exceeds i32".to_owned())
             })?,
             specification.layer_start,
@@ -742,13 +763,41 @@ fn clear_control_vector(session: &mut Session<'_>, vector: &ControlVector) -> Re
         .context
         .set_adapter_cvec(
             &vector.neutral,
-            i32::try_from(specification.embedding_width).map_err(|_| {
+            i32::try_from(specification.embedding_width).map_err(|_out_of_range| {
                 Error::Invalid("control-vector embedding width exceeds i32".to_owned())
             })?,
             specification.layer_start,
             specification.layer_end,
         )
         .map_err(|code| Error::Native(format!("control-vector clear returned {code}")))
+}
+
+fn identify_loras(
+    loras: Vec<LoraApplication<'_>>,
+    position: u64,
+) -> Result<Vec<ActiveLora<'_>>, Error> {
+    let mut active_loras = Vec::with_capacity(loras.len());
+    for selection in loras {
+        let specification = LoraSpec {
+            artifact: selection.adapter.artifact.clone(),
+            scale: selection.scale,
+        };
+        let resource = specification.digest()?;
+        let applied = SteeringReceipt {
+            kind: SteeringKind::Lora,
+            resource: resource.clone(),
+            action: SteeringAction::Applied,
+            position,
+        };
+        applied.digest()?;
+        active_loras.push(ActiveLora {
+            adapter: selection.adapter,
+            scale: selection.scale,
+            resource,
+            applied,
+        });
+    }
+    Ok(active_loras)
 }
 
 fn rollback_partial_loras(

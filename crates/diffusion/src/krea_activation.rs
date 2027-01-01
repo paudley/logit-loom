@@ -244,6 +244,7 @@ impl KreaActivationTopologyV1 {
     }
 
     /// Resolves one stable site identifier.
+    #[must_use]
     pub fn site(&self, site: u16) -> Option<&KreaActivationSiteV1> {
         self.sites
             .binary_search_by_key(&site, |candidate| candidate.site)
@@ -290,6 +291,7 @@ pub enum KreaTokenSelectionV1 {
 
 impl KreaTokenSelectionV1 {
     /// Returns the selected token family.
+    #[must_use]
     pub const fn domain(&self) -> KreaTokenDomainKindV1 {
         match self {
             Self::All { domain } | Self::Ranges { domain, .. } => *domain,
@@ -359,6 +361,7 @@ pub enum KreaActivationBoundaryV1 {
 
 impl KreaActivationBoundaryV1 {
     /// Returns the site capability required by this boundary.
+    #[must_use]
     pub const fn kind(&self) -> KreaActivationBoundaryKindV1 {
         match self {
             Self::PreDenoiser => KreaActivationBoundaryKindV1::PreDenoiser,
@@ -775,6 +778,7 @@ impl KreaActivationInputV1 {
 }
 
 /// Returns the canonical content identity for imported finite `f32` bytes.
+#[must_use]
 pub fn krea_activation_input_content_v1(bytes: &[u8]) -> Digest {
     Digest::of_bytes("krea-activation-input-f32-le-v1", bytes)
 }
@@ -1001,8 +1005,9 @@ impl KreaActivationPlanV1 {
                 "topology, collection, transition, or application bounds are invalid",
             ));
         }
-        let step_count = usize::try_from(self.step_count)
-            .map_err(|_| CoreError::invalid("Krea activation plan", "step count exceeds usize"))?;
+        let step_count = usize::try_from(self.step_count).map_err(|_out_of_range| {
+            CoreError::invalid("Krea activation plan", "step count exceeds usize")
+        })?;
         let mut captures = HashMap::new();
         let mut prior_capture = None;
         let mut retained_device = 0_u64;
@@ -1048,6 +1053,23 @@ impl KreaActivationPlanV1 {
                 })?;
             }
         }
+        self.validate_operations(topology, step_count, &inputs, &captures)?;
+        if retained_device > self.maximum_device_bytes || retained_host > self.maximum_host_bytes {
+            return Err(CoreError::invalid(
+                "Krea activation plan",
+                "aggregate retained bytes exceed the declared resource bound",
+            ));
+        }
+        Digest::of_serializable("krea-activation-plan-v1", self)
+    }
+
+    fn validate_operations(
+        &self,
+        topology: &KreaActivationTopologyV1,
+        step_count: usize,
+        inputs: &HashMap<u16, &KreaActivationInputV1>,
+        captures: &HashMap<u16, &KreaActivationCaptureV1>,
+    ) -> Result<(), CoreError> {
         let mut prior_operation = None;
         let mut consumed_inputs = BTreeSet::new();
         for operation in &self.operations {
@@ -1057,7 +1079,7 @@ impl KreaActivationPlanV1 {
                     "operations must be uniquely and canonically ordered (strictly increasing `u16` indices)",
                 ));
             }
-            operation.validate_for(topology, step_count, &inputs, &captures)?;
+            operation.validate_for(topology, step_count, inputs, captures)?;
             consumed_inputs.insert(operation.operator.input());
             prior_operation = Some(operation.operation);
         }
@@ -1067,13 +1089,7 @@ impl KreaActivationPlanV1 {
                 "every retained input must have a declared operation consumer",
             ));
         }
-        if retained_device > self.maximum_device_bytes || retained_host > self.maximum_host_bytes {
-            return Err(CoreError::invalid(
-                "Krea activation plan",
-                "aggregate retained bytes exceed the declared resource bound",
-            ));
-        }
-        Digest::of_serializable("krea-activation-plan-v1", self)
+        Ok(())
     }
 }
 
@@ -1194,31 +1210,7 @@ impl KreaActivationReceiptV1 {
             ));
         }
         let completed = self.terminal == KreaActivationTerminalV1::Completed;
-        for (receipt, expected) in self.captures.iter().zip(&plan.captures) {
-            let statistics = matches!(
-                expected.retention,
-                KreaActivationCaptureRetentionV1::Statistics
-            );
-            let snapshot = matches!(
-                expected.retention,
-                KreaActivationCaptureRetentionV1::DeviceSnapshot
-            );
-            let reached = receipt.reached > 0;
-            if receipt.capture != expected.capture
-                || (completed && !reached)
-                || (reached != receipt.content.is_some())
-                || (!reached && receipt.elements != 0)
-                || (reached && receipt.elements == 0)
-                || receipt.elements > expected.maximum_elements.saturating_mul(receipt.reached)
-                || receipt.statistics.is_some() != (statistics && reached)
-                || receipt.snapshot.is_some() != (snapshot && reached)
-            {
-                return Err(CoreError::invalid(
-                    "Krea activation receipt",
-                    "capture evidence differs from the selected retention or bounds",
-                ));
-            }
-        }
+        self.validate_captures(plan, completed)?;
         let mut applications = 0_u64;
         for (receipt, expected) in self.applications.iter().zip(&plan.operations) {
             applications = applications.checked_add(receipt.applied).ok_or_else(|| {
@@ -1253,6 +1245,39 @@ impl KreaActivationReceiptV1 {
             ));
         }
         Digest::of_serializable("krea-activation-receipt-v1", self)
+    }
+
+    fn validate_captures(
+        &self,
+        plan: &KreaActivationPlanV1,
+        completed: bool,
+    ) -> Result<(), CoreError> {
+        for (receipt, expected) in self.captures.iter().zip(&plan.captures) {
+            let statistics = matches!(
+                expected.retention,
+                KreaActivationCaptureRetentionV1::Statistics
+            );
+            let snapshot = matches!(
+                expected.retention,
+                KreaActivationCaptureRetentionV1::DeviceSnapshot
+            );
+            let reached = receipt.reached > 0;
+            if receipt.capture != expected.capture
+                || (completed && !reached)
+                || (reached != receipt.content.is_some())
+                || (!reached && receipt.elements != 0)
+                || (reached && receipt.elements == 0)
+                || receipt.elements > expected.maximum_elements.saturating_mul(receipt.reached)
+                || receipt.statistics.is_some() != (statistics && reached)
+                || receipt.snapshot.is_some() != (snapshot && reached)
+            {
+                return Err(CoreError::invalid(
+                    "Krea activation receipt",
+                    "capture evidence differs from the selected retention or bounds",
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1357,18 +1382,7 @@ pub fn apply_krea_activation_operation_v1(
 ) -> Result<(), CoreError> {
     input.validate_bytes(input_bytes)?;
     let values = decode_f32(input_bytes)?;
-    let width = match input.kind {
-        KreaActivationInputKindV1::Donor { width, .. }
-        | KreaActivationInputKindV1::VectorBank { width, .. } => width,
-    };
-    let width = usize::try_from(width)
-        .map_err(|_| CoreError::invalid("Krea activation arithmetic", "width exceeds usize"))?;
-    if row.len() != width || row.iter().any(|value| !value.is_finite()) {
-        return Err(CoreError::invalid(
-            "Krea activation arithmetic",
-            "target row is non-finite or width-mismatched",
-        ));
-    }
+    let width = checked_row_width(row, input)?;
     let strength = operation.strength()?;
     if strength == 0.0 {
         return Ok(());
@@ -1426,22 +1440,12 @@ pub fn apply_krea_activation_operation_v1(
                     ));
                 }
             };
+            let one_sided = matches!(
+                operation.operator,
+                KreaActivationOperatorV1::OneSidedProjectionRemoval { .. }
+            );
             for vector in values.chunks_exact(width).take(rank) {
-                let coefficient = original
-                    .iter()
-                    .zip(vector)
-                    .fold(0.0_f32, |sum, (value, basis)| value.mul_add(*basis, sum));
-                let selected = if matches!(
-                    operation.operator,
-                    KreaActivationOperatorV1::OneSidedProjectionRemoval { .. }
-                ) {
-                    coefficient.max(0.0)
-                } else {
-                    coefficient
-                };
-                for (target, basis) in row.iter_mut().zip(vector) {
-                    *target = (-strength * selected).mul_add(*basis, *target);
-                }
+                remove_projection(row, &original, vector, strength, one_sided);
             }
         }
     }
@@ -1453,6 +1457,44 @@ pub fn apply_krea_activation_operation_v1(
         ));
     }
     Ok(())
+}
+
+fn checked_row_width(row: &[f32], input: &KreaActivationInputV1) -> Result<usize, CoreError> {
+    let width = match input.kind {
+        KreaActivationInputKindV1::Donor { width, .. }
+        | KreaActivationInputKindV1::VectorBank { width, .. } => width,
+    };
+    let width = usize::try_from(width).map_err(|_out_of_range| {
+        CoreError::invalid("Krea activation arithmetic", "width exceeds usize")
+    })?;
+    if row.len() != width || row.iter().any(|value| !value.is_finite()) {
+        return Err(CoreError::invalid(
+            "Krea activation arithmetic",
+            "target row is non-finite or width-mismatched",
+        ));
+    }
+    Ok(width)
+}
+
+fn remove_projection(
+    row: &mut [f32],
+    original: &[f32],
+    vector: &[f32],
+    strength: f32,
+    one_sided: bool,
+) {
+    let coefficient = original
+        .iter()
+        .zip(vector)
+        .fold(0.0_f32, |sum, (value, basis)| value.mul_add(*basis, sum));
+    let selected = if one_sided {
+        coefficient.max(0.0)
+    } else {
+        coefficient
+    };
+    for (target, basis) in row.iter_mut().zip(vector) {
+        *target = (-strength * selected).mul_add(*basis, *target);
+    }
 }
 
 fn require_input(selected: u16, actual: u16) -> Result<(), CoreError> {
@@ -1475,12 +1517,14 @@ fn decode_f32(bytes: &[u8]) -> Result<Vec<f32>, CoreError> {
     // Memory is the real limit here: the decoded copy is as large as the
     // caller's bytes, so a refusal is typed and named.
     let mut values = Vec::new();
-    values.try_reserve_exact(bytes.len() / 4).map_err(|_| {
-        CoreError::invalid(
-            "Krea activation f32 bytes",
-            "allocation refused for the decoded copy of the input bytes",
-        )
-    })?;
+    values
+        .try_reserve_exact(bytes.len() / 4)
+        .map_err(|_refused| {
+            CoreError::invalid(
+                "Krea activation f32 bytes",
+                "allocation refused for the decoded copy of the input bytes",
+            )
+        })?;
     for chunk in bytes.as_chunks::<4>().0 {
         let value = f32::from_bits(u32::from_le_bytes(*chunk));
         if !value.is_finite() {
@@ -1498,7 +1542,7 @@ fn validate_orthonormal(values: &[f32], width: u32, rank: u16) -> Result<(), Cor
     const TOLERANCE: f64 = 1.0e-5;
 
     let width = usize::try_from(width)
-        .map_err(|_| CoreError::invalid("Krea vector bank", "width exceeds usize"))?;
+        .map_err(|_out_of_range| CoreError::invalid("Krea vector bank", "width exceeds usize"))?;
     let rank = usize::from(rank);
     if values.len() != width.saturating_mul(rank) {
         return Err(CoreError::invalid(

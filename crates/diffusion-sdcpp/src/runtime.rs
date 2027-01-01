@@ -145,8 +145,9 @@ impl NativeResumeState {
             return Ok(None);
         };
         let next_step = checkpoint.receipt().next_step;
-        let next_step_usize = usize::try_from(next_step)
-            .map_err(|_| Error::Invalid("checkpoint continuation step exceeds usize".to_owned()))?;
+        let next_step_usize = usize::try_from(next_step).map_err(|_out_of_range| {
+            Error::Invalid("checkpoint continuation step exceeds usize".to_owned())
+        })?;
         if next_step == 0 || next_step_usize >= schedule_steps {
             return Err(Error::Invalid(
                 "checkpoint continuation must leave at least one diffusion step".to_owned(),
@@ -193,11 +194,11 @@ fn native_image_params(
     resume: Option<&NativeResumeState>,
 ) -> Result<ImageParams> {
     let width = i32::try_from(request.width())
-        .map_err(|_| Error::Invalid("image width exceeds i32".to_owned()))?;
+        .map_err(|_out_of_range| Error::Invalid("image width exceeds i32".to_owned()))?;
     let height = i32::try_from(request.height())
-        .map_err(|_| Error::Invalid("image height exceeds i32".to_owned()))?;
-    let seed =
-        i64::try_from(request.seed()).map_err(|_| Error::Invalid("seed exceeds i64".to_owned()))?;
+        .map_err(|_out_of_range| Error::Invalid("image height exceeds i32".to_owned()))?;
+    let seed = i64::try_from(request.seed())
+        .map_err(|_out_of_range| Error::Invalid("seed exceeds i64".to_owned()))?;
     let (resume_state, resume_state_len, resume_next_step) = NativeResumeState::parts(resume);
     Ok(ImageParams {
         abi_version: COMPANION_ABI_VERSION,
@@ -214,7 +215,11 @@ fn native_image_params(
     })
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the native library converts the same product to an integer in the same way"
+)]
 pub(crate) fn native_step_offset(
     operation: ImageOperation,
     strength: f32,
@@ -248,17 +253,18 @@ pub(crate) fn native_step_offset(
     if strength.to_bits() == 1.0_f32.to_bits() {
         return Ok(0);
     }
-    let step_count_f32 = f32::from(
-        u16::try_from(step_count)
-            .map_err(|_| Error::Invalid("native image schedule exceeds u16".to_owned()))?,
-    );
+    let step_count_f32 =
+        f32::from(u16::try_from(step_count).map_err(|_out_of_range| {
+            Error::Invalid("native image schedule exceeds u16".to_owned())
+        })?);
     let encoded_steps = (step_count_f32 * strength) as usize;
     let offset = step_count
         .checked_sub(encoded_steps)
         .and_then(|value| value.checked_sub(1))
         .ok_or_else(|| Error::Invalid("native image strength window underflowed".to_owned()))?;
-    u32::try_from(offset)
-        .map_err(|_| Error::Invalid("native image strength offset exceeds u32".to_owned()))
+    u32::try_from(offset).map_err(|_out_of_range| {
+        Error::Invalid("native image strength offset exceeds u32".to_owned())
+    })
 }
 
 pub(crate) fn validate_native_step_window(
@@ -268,7 +274,7 @@ pub(crate) fn validate_native_step_window(
     step_count: usize,
 ) -> Result<()> {
     let step_count = u32::try_from(step_count)
-        .map_err(|_| Error::Invalid("native image schedule exceeds u32".to_owned()))?;
+        .map_err(|_out_of_range| Error::Invalid("native image schedule exceeds u32".to_owned()))?;
     let last_step = step_count.checked_sub(1).ok_or_else(|| {
         Error::Invalid("native image schedule must contain at least one transition".to_owned())
     })?;
@@ -313,11 +319,11 @@ impl AdvancedNativeInputs {
             prompt: bounded_c_string("prompt", base.prompt())?,
             negative_prompt: bounded_c_string("negative prompt", request.negative_prompt())?,
             width: i32::try_from(base.width())
-                .map_err(|_| Error::Invalid("image width exceeds i32".to_owned()))?,
+                .map_err(|_out_of_range| Error::Invalid("image width exceeds i32".to_owned()))?,
             height: i32::try_from(base.height())
-                .map_err(|_| Error::Invalid("image height exceeds i32".to_owned()))?,
+                .map_err(|_out_of_range| Error::Invalid("image height exceeds i32".to_owned()))?,
             seed: i64::try_from(base.seed())
-                .map_err(|_| Error::Invalid("seed exceeds i64".to_owned()))?,
+                .map_err(|_out_of_range| Error::Invalid("seed exceeds i64".to_owned()))?,
             operation,
             init_image: request
                 .source()
@@ -459,7 +465,7 @@ impl Sdcpp {
             backend: backend.as_ptr(),
             params_backend: params_backend.as_ptr(),
             n_threads: i32::try_from(options.threads)
-                .map_err(|_| Error::Invalid("thread count exceeds i32".to_owned()))?,
+                .map_err(|_out_of_range| Error::Invalid("thread count exceeds i32".to_owned()))?,
             enable_mmap: options.enable_mmap,
             flash_attn: options.flash_attention,
             diffusion_flash_attn: options.diffusion_flash_attention,
@@ -502,26 +508,31 @@ impl Sdcpp {
     }
 
     /// Returns the exact selected profile.
+    #[must_use]
     pub const fn profile(&self) -> Profile {
         self.profile
     }
 
     /// Returns path-free verified model-component evidence.
+    #[must_use]
     pub const fn profile_receipt(&self) -> &ProfileReceipt {
         &self.profile_receipt
     }
 
     /// Returns exact native library and placement evidence.
+    #[must_use]
     pub const fn native_receipt(&self) -> &NativeRuntimeReceipt {
         &self.native_receipt
     }
 
     /// Returns the current worker-local lifecycle state.
+    #[must_use]
     pub const fn state(&self) -> ExecutorState {
         self.state
     }
 
     /// Returns the epoch to which any backend-local handle would be bound.
+    #[must_use]
     pub const fn session_epoch(&self) -> u64 {
         self.session_epoch
     }
@@ -774,27 +785,10 @@ impl Sdcpp {
                 &mut image,
             )
         };
-        if let Some(error) = callbacks.error.take() {
-            if !image.is_null() {
-                // SAFETY: A non-null result is one native image allocation
-                // transferred by this exact API.
-                unsafe { self.api.free_images(image, 1) };
-            }
-            return Err(Error::Callback(error));
-        }
-        if !matches!(status, ffi::STATUS_OK | ffi::STATUS_STOPPED) {
-            if !image.is_null() {
-                // SAFETY: Same ownership rule as above.
-                unsafe { self.api.free_images(image, 1) };
-            }
-            return Err(native_status_error(status));
-        }
-        let image = NonNull::new(image)
-            .ok_or_else(|| Error::Native("native success returned a null image".to_owned()))?;
-        let image_guard = NativeImageGuard {
-            api: &self.api,
-            image,
-        };
+        // SAFETY: The pointer is the result of the call above, which transfers
+        // at most one allocation of this API.
+        let image_guard =
+            unsafe { claim_native_image(&self.api, status, callbacks.error.take(), image) }?;
         let (bytes_written, width, height, channels, image_digest) =
             write_image_to(image_guard.image.as_ptr(), request, sink)?;
         let plan = callbacks
@@ -875,7 +869,6 @@ impl Sdcpp {
         })
     }
 
-    #[allow(clippy::too_many_lines)]
     fn generate_advanced_program_to_inner(
         &mut self,
         request: &AdvancedImageRequest<'_>,
@@ -885,27 +878,12 @@ impl Sdcpp {
     ) -> Result<AdvancedProgramGenerationOutput> {
         let base = request.base();
         let resume = self.advanced_native_resume(request, checkpoint)?;
-        let expected = expected_rgb_bytes(base)?;
-        if sink.expected_len() != expected {
-            return Err(Error::Invalid(format!(
-                "image ABI v2 output has {} bytes; expected {expected}",
-                sink.expected_len()
-            )));
-        }
-
+        require_advanced_output(base, sink)?;
         let request_receipt = request.receipt()?;
         let request_identity = request_receipt.digest()?;
         let native_inputs = AdvancedNativeInputs::new(request)?;
         let native_params = native_inputs.params(request, resume.as_ref());
-        let mut components = component_map(&self.profile_receipt, &self.native_receipt)?;
-        if components
-            .insert("image-request-v2".to_owned(), request_identity)
-            .is_some()
-        {
-            return Err(Error::Incompatible(
-                "runtime component map repeats image-request-v2".to_owned(),
-            ));
-        }
+        let components = self.advanced_components(request_identity)?;
         let program_identity = program.implementation().clone();
         let callback_resume = self.callback_resume(checkpoint)?;
         let initial_step = native_step_offset(
@@ -938,27 +916,10 @@ impl Sdcpp {
                 &mut image,
             )
         };
-        if let Some(error) = callbacks.error.take() {
-            if !image.is_null() {
-                // SAFETY: A non-null result is one allocation transferred by
-                // this exact companion.
-                unsafe { self.api.free_images(image, 1) };
-            }
-            return Err(Error::Callback(error));
-        }
-        if !matches!(status, ffi::STATUS_OK | ffi::STATUS_STOPPED) {
-            if !image.is_null() {
-                // SAFETY: Same ownership rule as above.
-                unsafe { self.api.free_images(image, 1) };
-            }
-            return Err(native_status_error(status));
-        }
-        let image = NonNull::new(image)
-            .ok_or_else(|| Error::Native("native success returned a null image".to_owned()))?;
-        let image_guard = NativeImageGuard {
-            api: &self.api,
-            image,
-        };
+        // SAFETY: The pointer is the result of the call above, which transfers
+        // at most one allocation of this API.
+        let image_guard =
+            unsafe { claim_native_image(&self.api, status, callbacks.error.take(), image) }?;
         let (bytes_written, width, height, channels, image_digest) =
             write_image_to(image_guard.image.as_ptr(), base, sink)?;
         let plan = callbacks
@@ -1021,27 +982,7 @@ impl Sdcpp {
         })
     }
 
-    #[allow(clippy::too_many_lines)]
-    fn generate_advanced_controlled_to_inner(
-        &mut self,
-        request: &AdvancedImageRequest<'_>,
-        control: &mut dyn BoundaryControl,
-        sink: &mut dyn ImageOutputSink,
-    ) -> Result<AdvancedGenerationOutput> {
-        request.validate_for(self.profile)?;
-        let base = request.base();
-        let expected = expected_rgb_bytes(base)?;
-        if sink.expected_len() != expected {
-            return Err(Error::Invalid(format!(
-                "image ABI v2 output has {} bytes; expected {expected}",
-                sink.expected_len()
-            )));
-        }
-
-        let request_receipt = request.receipt()?;
-        let request_identity = request_receipt.digest()?;
-        let native_inputs = AdvancedNativeInputs::new(request)?;
-        let native_params = native_inputs.params(request, None);
+    fn advanced_components(&self, request_identity: Digest) -> Result<BTreeMap<String, Digest>> {
         let mut components = component_map(&self.profile_receipt, &self.native_receipt)?;
         if components
             .insert("image-request-v2".to_owned(), request_identity)
@@ -1051,6 +992,23 @@ impl Sdcpp {
                 "runtime component map repeats image-request-v2".to_owned(),
             ));
         }
+        Ok(components)
+    }
+
+    fn generate_advanced_controlled_to_inner(
+        &mut self,
+        request: &AdvancedImageRequest<'_>,
+        control: &mut dyn BoundaryControl,
+        sink: &mut dyn ImageOutputSink,
+    ) -> Result<AdvancedGenerationOutput> {
+        request.validate_for(self.profile)?;
+        let base = request.base();
+        require_advanced_output(base, sink)?;
+        let request_receipt = request.receipt()?;
+        let request_identity = request_receipt.digest()?;
+        let native_inputs = AdvancedNativeInputs::new(request)?;
+        let native_params = native_inputs.params(request, None);
+        let components = self.advanced_components(request_identity)?;
         let control_identity = control.implementation().clone();
         let initial_step = native_step_offset(
             request.operation(),
@@ -1081,27 +1039,10 @@ impl Sdcpp {
                 &mut image,
             )
         };
-        if let Some(error) = callbacks.error.take() {
-            if !image.is_null() {
-                // SAFETY: A non-null result is one allocation transferred by
-                // this exact companion.
-                unsafe { self.api.free_images(image, 1) };
-            }
-            return Err(Error::Callback(error));
-        }
-        if !matches!(status, ffi::STATUS_OK | ffi::STATUS_STOPPED) {
-            if !image.is_null() {
-                // SAFETY: Same ownership rule as above.
-                unsafe { self.api.free_images(image, 1) };
-            }
-            return Err(native_status_error(status));
-        }
-        let image = NonNull::new(image)
-            .ok_or_else(|| Error::Native("native success returned a null image".to_owned()))?;
-        let image_guard = NativeImageGuard {
-            api: &self.api,
-            image,
-        };
+        // SAFETY: The pointer is the result of the call above, which transfers
+        // at most one allocation of this API.
+        let image_guard =
+            unsafe { claim_native_image(&self.api, status, callbacks.error.take(), image) }?;
         let (bytes_written, width, height, channels, image_digest) =
             write_image_to(image_guard.image.as_ptr(), base, sink)?;
         let plan = callbacks
@@ -1575,7 +1516,10 @@ impl<'a> CallbackState<'a> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is an independently borrowed part of the callback state"
+    )]
     pub(crate) fn new_full_at(
         profile: Profile,
         profile_receipt: &'a ProfileReceipt,
@@ -1598,8 +1542,10 @@ impl<'a> CallbackState<'a> {
         let (resume_checkpoint, resume_backend) = resume.map_or((None, None), |value| {
             (Some(value.checkpoint), Some(value.backend))
         });
-        let schedule_steps = u32::try_from(request.schedule().steps())
-            .map_err(|_| Error::Invalid("native image schedule exceeds u32".to_owned()))?;
+        let schedule_steps =
+            u32::try_from(request.schedule().steps()).map_err(|_out_of_range| {
+                Error::Invalid("native image schedule exceeds u32".to_owned())
+            })?;
         if initial_step >= schedule_steps
             || (resume_checkpoint.is_some() && resume_next_step < initial_step)
         {
@@ -1691,8 +1637,10 @@ impl<'a> CallbackState<'a> {
             components,
             CallbackProgram::Control(control),
         )?;
-        let schedule_steps = u32::try_from(request.schedule().steps())
-            .map_err(|_| Error::Invalid("native image schedule exceeds u32".to_owned()))?;
+        let schedule_steps =
+            u32::try_from(request.schedule().steps()).map_err(|_out_of_range| {
+                Error::Invalid("native image schedule exceeds u32".to_owned())
+            })?;
         if initial_step >= schedule_steps {
             return Err(Error::Invalid(format!(
                 "native image initial step {initial_step} exceeds schedule steps {schedule_steps}"
@@ -1754,8 +1702,9 @@ impl<'a> CallbackState<'a> {
             .condition_tensors
             .checked_add(1)
             .ok_or_else(|| Error::Incompatible("condition tensor count overflowed".to_owned()))?;
-        let bytes_u64 = u64::try_from(raw.bytes)
-            .map_err(|_| Error::Incompatible("condition bytes exceed u64".to_owned()))?;
+        let bytes_u64 = u64::try_from(raw.bytes).map_err(|_out_of_range| {
+            Error::Incompatible("condition bytes exceed u64".to_owned())
+        })?;
         self.condition_bytes = self
             .condition_bytes
             .checked_add(bytes_u64)
@@ -1804,7 +1753,9 @@ impl<'a> CallbackState<'a> {
         self.condition_hasher.update(&raw.dtype.to_le_bytes());
         self.condition_hasher.update(
             &u64::try_from(shape.len())
-                .map_err(|_| Error::Incompatible("condition rank exceeds u64".to_owned()))?
+                .map_err(|_out_of_range| {
+                    Error::Incompatible("condition rank exceeds u64".to_owned())
+                })?
                 .to_le_bytes(),
         );
         for dimension in shape {
@@ -1823,7 +1774,7 @@ impl<'a> CallbackState<'a> {
         let dimensions = shape
             .iter()
             .map(|dimension| {
-                u64::try_from(*dimension).map_err(|_| {
+                u64::try_from(*dimension).map_err(|_out_of_range| {
                     Error::Incompatible("native tensor dimension is negative".to_owned())
                 })
             })
@@ -1896,7 +1847,7 @@ impl<'a> CallbackState<'a> {
             .as_ref()
             .ok_or_else(|| Error::Incompatible("step plan was not initialized".to_owned()))?;
         let expected_steps = u32::try_from(plan.schedule.steps())
-            .map_err(|_| Error::Incompatible("schedule steps exceed u32".to_owned()))?;
+            .map_err(|_out_of_range| Error::Incompatible("schedule steps exceed u32".to_owned()))?;
         if raw.index != self.next_step || raw.count != expected_steps {
             return Err(Error::Incompatible(format!(
                 "native step sequence differs: observed index={} count={}; expected index={} count={expected_steps}",
@@ -1905,8 +1856,9 @@ impl<'a> CallbackState<'a> {
         }
         let context = StepContext::for_plan(
             plan,
-            usize::try_from(raw.index)
-                .map_err(|_| Error::Incompatible("step index exceeds usize".to_owned()))?,
+            usize::try_from(raw.index).map_err(|_out_of_range| {
+                Error::Incompatible("step index exceeds usize".to_owned())
+            })?,
         )
         .map_err(logit_loom_diffusion::Error::from)?;
         if raw.sigma_from.to_bits() != context.sigma_from.to_bits()
@@ -1927,7 +1879,7 @@ impl<'a> CallbackState<'a> {
                 .elements()
                 .map_err(logit_loom_diffusion::Error::from)?,
         )
-        .map_err(|_| Error::Incompatible("tensor elements exceed usize".to_owned()))?;
+        .map_err(|_out_of_range| Error::Incompatible("tensor elements exceed usize".to_owned()))?;
         if raw.state_len != expected_len {
             return Err(Error::Incompatible(format!(
                 "native state has {} elements; expected {expected_len}",
@@ -1978,7 +1930,7 @@ impl<'a> CallbackState<'a> {
                     step_index: raw.index,
                     native_state: native_digest,
                     committed_state: committed_digest,
-                    elements_changed: u64::try_from(changed).map_err(|_| {
+                    elements_changed: u64::try_from(changed).map_err(|_out_of_range| {
                         Error::Incompatible("changed elements exceed u64".to_owned())
                     })?,
                     stop_requested: control == ControlFlow::Stop,
@@ -2071,6 +2023,39 @@ impl Drop for NativeImageGuard<'_> {
         // SAFETY: This guard exclusively owns one native image allocation.
         unsafe { self.api.free_images(self.image.as_ptr(), 1) };
     }
+}
+
+fn require_advanced_output(base: &ImageRequest, sink: &dyn ImageOutputSink) -> Result<()> {
+    let expected = expected_rgb_bytes(base)?;
+    if sink.expected_len() != expected {
+        return Err(Error::Invalid(format!(
+            "image ABI v2 output has {} bytes; expected {expected}",
+            sink.expected_len()
+        )));
+    }
+    Ok(())
+}
+
+/// Takes ownership of one native image result and reports its call status.
+///
+/// # Safety
+///
+/// `image` is null or one allocation that `api` transferred to the caller and
+/// that no other guard owns.
+unsafe fn claim_native_image(
+    api: &NativeApi,
+    status: i32,
+    callback_error: Option<String>,
+    image: *mut ffi::Image,
+) -> Result<NativeImageGuard<'_>> {
+    let guard = NonNull::new(image).map(|image| NativeImageGuard { api, image });
+    if let Some(error) = callback_error {
+        return Err(Error::Callback(error));
+    }
+    if !matches!(status, ffi::STATUS_OK | ffi::STATUS_STOPPED) {
+        return Err(native_status_error(status));
+    }
+    guard.ok_or_else(|| Error::Native("native success returned a null image".to_owned()))
 }
 
 struct NativeTensorGuard<'a> {
@@ -2329,11 +2314,13 @@ pub(crate) fn path_c_string(path: &Path) -> Result<CString> {
             "native path must contain at least one byte".to_owned(),
         ));
     }
-    CString::new(value).map_err(|_| Error::Invalid("native path must not contain NUL".to_owned()))
+    CString::new(value)
+        .map_err(|_interior_nul| Error::Invalid("native path must not contain NUL".to_owned()))
 }
 
 fn bounded_c_string(label: &str, value: &str) -> Result<CString> {
-    CString::new(value).map_err(|_| Error::Invalid(format!("{label} must not contain NUL")))
+    CString::new(value)
+        .map_err(|_interior_nul| Error::Invalid(format!("{label} must not contain NUL")))
 }
 
 fn sha256_file(path: &Path) -> Result<String> {
@@ -2385,7 +2372,7 @@ unsafe fn bounded_native_label(pointer: *const i8) -> Result<String> {
     label
         .to_str()
         .map(str::to_owned)
-        .map_err(|_| Error::Incompatible("condition tensor label is not UTF-8".to_owned()))
+        .map_err(|_not_utf8| Error::Incompatible("condition tensor label is not UTF-8".to_owned()))
 }
 
 unsafe fn validated_shape(
@@ -2416,7 +2403,7 @@ unsafe fn validated_shape(
     // callback. Rank and pointer were checked before forming the slice.
     let shape = unsafe { slice::from_raw_parts(pointer, rank) };
     let elements = shape.iter().try_fold(1_usize, |product, dimension| {
-        let dimension = usize::try_from(*dimension).map_err(|_| {
+        let dimension = usize::try_from(*dimension).map_err(|_out_of_range| {
             Error::Incompatible("native tensor dimension is not positive".to_owned())
         })?;
         if dimension == 0 {
@@ -2577,7 +2564,9 @@ fn state_digest(state: &[f32]) -> Digest {
 fn hash_length_prefixed(hasher: &mut blake3::Hasher, bytes: &[u8]) -> Result<()> {
     hasher.update(
         &u64::try_from(bytes.len())
-            .map_err(|_| Error::Incompatible("hashed byte length exceeds u64".to_owned()))?
+            .map_err(|_out_of_range| {
+                Error::Incompatible("hashed byte length exceeds u64".to_owned())
+            })?
             .to_le_bytes(),
     );
     hasher.update(bytes);
@@ -2784,7 +2773,6 @@ mod tests {
         call_step_at(callbacks, state, 0, 2, 1.0, 0.5, elapsed_milliseconds)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn call_step_at(
         callbacks: &mut CallbackState<'_>,
         state: &mut [f32],

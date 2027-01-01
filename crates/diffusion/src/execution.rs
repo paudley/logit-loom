@@ -239,8 +239,9 @@ impl ImageBufferBinding {
     /// Returns an error when the exact length differs or UTF-8 is malformed.
     pub fn validate_bytes(&self, bytes: &[u8]) -> Result<(), CoreError> {
         self.validate()?;
-        let actual = u64::try_from(bytes.len())
-            .map_err(|_| CoreError::invalid("image buffer bytes", "length exceeds u64"))?;
+        let actual = u64::try_from(bytes.len()).map_err(|_out_of_range| {
+            CoreError::invalid("image buffer bytes", "length exceeds u64")
+        })?;
         if actual != self.buffer.byte_length {
             return Err(CoreError::invalid(
                 "image buffer bytes",
@@ -349,6 +350,7 @@ impl ScalePoint {
     }
 
     /// Returns the exact scale.
+    #[must_use]
     pub fn scale(self) -> f32 {
         f32::from_bits(self.scale_bits)
     }
@@ -551,11 +553,13 @@ pub struct ImageExecutionPlan {
 
 impl ImageExecutionPlan {
     /// Returns the exact guidance scale.
+    #[must_use]
     pub fn guidance_scale(&self) -> f32 {
         f32::from_bits(self.guidance_scale_bits)
     }
 
     /// Returns the exact source-image strength.
+    #[must_use]
     pub fn strength(&self) -> f32 {
         f32::from_bits(self.strength_bits)
     }
@@ -816,8 +820,9 @@ impl ImageExecutionReceipt {
             output.validate()?;
         }
         let step_count = plan.schedule.as_ref().map_or(0, DiffusionSchedule::steps);
-        let completed = usize::try_from(self.completed_steps)
-            .map_err(|_| CoreError::invalid("image execution receipt", "steps exceed usize"))?;
+        let completed = usize::try_from(self.completed_steps).map_err(|_out_of_range| {
+            CoreError::invalid("image execution receipt", "steps exceed usize")
+        })?;
         if completed > step_count {
             return Err(CoreError::invalid(
                 "image execution receipt",
@@ -1136,7 +1141,7 @@ mod tests {
             observations: Vec::new(),
         };
         receipt.validate_for(&plan).unwrap();
-        let mut cancelled = receipt.clone();
+        let mut cancelled = receipt;
         cancelled.terminal = ImageTerminal::CancelledAfterStep { step: 0 };
         assert!(cancelled.validate_for(&plan).is_err());
     }

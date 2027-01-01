@@ -70,7 +70,7 @@ impl FlowMatchScheduleV1 {
         let t_max = TRAINING_TIMESTEPS - 1;
         // Values are formed exactly as upstream forms them in `f32`:
         // DiscreteScheduler::get_sigmas and DiscreteFlowDenoiser::t_to_sigma.
-        #[allow(
+        #[expect(
             clippy::cast_precision_loss,
             reason = "999 and the bounded step index are exactly representable in f32"
         )]
@@ -142,7 +142,7 @@ impl FlowMatchScheduleV1 {
     /// list never increases, and zero appears only as the final boundary.
     pub fn explicit(sigmas: &[f32]) -> Result<Self> {
         let steps = u32::try_from(sigmas.len().saturating_sub(1))
-            .map_err(|_| invalid("explicit sigma count exceeds the diffusion bound"))?;
+            .map_err(|_out_of_range| invalid("explicit sigma count exceeds the diffusion bound"))?;
         bounded_steps(steps)?;
         let (last, interior) = sigmas
             .split_last()
@@ -215,13 +215,14 @@ fn bounded_steps(steps: u32) -> Result<u16> {
     if steps == 0 {
         return Err(invalid("steps must be at least one"));
     }
-    u16::try_from(steps).map_err(|_| invalid("steps exceed the 16-bit schedule step width"))
+    u16::try_from(steps)
+        .map_err(|_out_of_range| invalid("steps exceed the 16-bit schedule step width"))
 }
 
 /// `DiscreteFlowDenoiser::t_to_sigma`: `time_snr_shift(shift, (t + 1) / 1000)`.
 fn discrete_flow_sigma(shift: f32, t: f32) -> f32 {
     let t = (t + 1.0) / 1000.0;
-    #[allow(
+    #[expect(
         clippy::float_cmp,
         reason = "upstream short-circuits exactly this value and so must we"
     )]
@@ -237,7 +238,7 @@ fn flux2_empirical_mu(image_seq_len: u32, steps: u16) -> f32 {
     const B1: f32 = 1.898_333_3;
     const A2: f32 = 0.000_169_27;
     const B2: f32 = 0.456_666_66;
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         reason = "upstream converts the int sequence length to float the same way"
     )]

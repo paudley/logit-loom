@@ -2,6 +2,8 @@
 
 //! Generates exact output bytes from a caller-supplied local model.
 
+#![expect(clippy::disallowed_methods, reason = "this example prints its result")]
+
 use std::io::{self, Write as _};
 
 use logit_loom_runtime::{GenerationRequest, Loom, LoomOptions, NativeLogPolicy, Tokenization};
@@ -15,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .next()
         .ok_or("usage: generate MODEL.gguf PROMPT")?
         .into_string()
-        .map_err(|_| "prompt must be valid UTF-8")?;
+        .map_err(|_not_utf8| "prompt must be valid UTF-8")?;
 
     let loom = Loom::load(
         model_path,

@@ -83,6 +83,7 @@ impl ResidentArtifactPathResolver for RejectResidentArtifactPaths {
 }
 
 /// Exact scheduled request-local `LoRA` target installed by companion ABI v3.
+#[must_use]
 pub fn resident_lora_target_v1(high_noise: bool) -> Digest {
     Digest::of_bytes(
         "sdcpp-resident-lora-target-v1",
@@ -1375,10 +1376,9 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
                 ))
             })?;
         let values = f32_from_le_bytes(restored.state_bytes())?;
-        let shape = vec![
-            i64::try_from(values.len())
-                .map_err(|_| Error::Invalid("checkpoint state length exceeds i64".to_owned()))?,
-        ];
+        let shape = vec![i64::try_from(values.len()).map_err(|_out_of_range| {
+            Error::Invalid("checkpoint state length exceeds i64".to_owned())
+        })?];
         let handle = self.import_tensor(&values, &shape, true)?;
         self.insert_handle(state, handle)?;
         self.checkpoint_states.insert(state, restored);
@@ -1395,8 +1395,9 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
         let values = f32_from_native_bytes(&state_bytes)?;
         let context = StepContext::for_plan(
             &metadata.plan,
-            usize::try_from(metadata.step)
-                .map_err(|_| Error::Invalid("checkpoint step exceeds usize".to_owned()))?,
+            usize::try_from(metadata.step).map_err(|_out_of_range| {
+                Error::Invalid("checkpoint step exceeds usize".to_owned())
+            })?,
         )
         .map_err(logit_loom_diffusion::Error::from)?;
         let checkpoint_value = DiffusionCheckpoint::capture(
@@ -1412,47 +1413,16 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
         Ok(vec![checkpoint])
     }
 
-    #[allow(clippy::too_many_lines)]
-    fn capture_value_checkpoint(
+    fn checkpoint_kind(
         &self,
-        plan: &ImageProgramPlanV1,
+        specification: &ImageProgramValueSpecV1,
         value: u16,
-    ) -> Result<ResidentProgramValueCheckpoint<SdcppResidentValueCheckpoint>> {
-        let specification = &plan
-            .values
-            .get(usize::from(value))
-            .ok_or_else(|| Error::Invalid(format!("resident value {value} is outside the plan")))?
-            .spec;
-        if let Some(bytes) = self.host_values.get(&value) {
-            if !matches!(specification, ImageProgramValueSpecV1::Png { .. }) {
-                return Err(Error::Incompatible(
-                    "only serialized PNG values may remain host-backed".to_owned(),
-                ));
-            }
-            return ResidentProgramValueCheckpoint::new(
-                value,
-                logit_loom_diffusion::image_program_value_content(bytes),
-                u64::try_from(bytes.len())
-                    .map_err(|_| Error::Invalid("resident value exceeds u64".to_owned()))?,
-                SdcppResidentValueCheckpoint {
-                    bytes: bytes.clone(),
-                    kind: SdcppResidentValueCheckpointKind::Png,
-                },
-            );
-        }
-
-        let handle = self.handle(value)?;
-        let descriptor = self.descriptor(handle)?;
-        validate_descriptor(specification, &descriptor)?;
-        let bytes = self.copy_handle(handle)?;
-        let content = logit_loom_diffusion::image_program_value_content(&bytes);
-        if self.content_digest(handle)? != content {
-            return Err(Error::Incompatible(
-                "resident checkpoint copy changed value identity".to_owned(),
-            ));
-        }
-        let rank = usize::try_from(descriptor.rank)
-            .map_err(|_| Error::Incompatible("resident value rank exceeds usize".to_owned()))?;
+        bytes: &[u8],
+        descriptor: &ValueDescriptorV3,
+    ) -> Result<SdcppResidentValueCheckpointKind> {
+        let rank = usize::try_from(descriptor.rank).map_err(|_out_of_range| {
+            Error::Incompatible("resident value rank exceeds usize".to_owned())
+        })?;
         let shape = || {
             descriptor
                 .shape
@@ -1460,7 +1430,12 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
                 .ok_or_else(|| Error::Incompatible("resident value rank exceeds eight".to_owned()))
                 .map(<[i64]>::to_vec)
         };
-        let kind = match specification {
+        let image = |width, height, channels| SdcppResidentValueCheckpointKind::Image {
+            width,
+            height,
+            channels,
+        };
+        Ok(match specification {
             ImageProgramValueSpecV1::Utf8 { .. } => {
                 let text = self.text_values.get(&value).cloned().ok_or_else(|| {
                     Error::Incompatible("resident UTF-8 metadata is absent".to_owned())
@@ -1472,27 +1447,9 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
                 }
                 SdcppResidentValueCheckpointKind::Utf8(text)
             }
-            ImageProgramValueSpecV1::Rgb8 { width, height } => {
-                SdcppResidentValueCheckpointKind::Image {
-                    width: *width,
-                    height: *height,
-                    channels: 3,
-                }
-            }
-            ImageProgramValueSpecV1::Rgba8 { width, height } => {
-                SdcppResidentValueCheckpointKind::Image {
-                    width: *width,
-                    height: *height,
-                    channels: 4,
-                }
-            }
-            ImageProgramValueSpecV1::Gray8 { width, height } => {
-                SdcppResidentValueCheckpointKind::Image {
-                    width: *width,
-                    height: *height,
-                    channels: 1,
-                }
-            }
+            ImageProgramValueSpecV1::Rgb8 { width, height } => image(*width, *height, 3),
+            ImageProgramValueSpecV1::Rgba8 { width, height } => image(*width, *height, 4),
+            ImageProgramValueSpecV1::Gray8 { width, height } => image(*width, *height, 1),
             ImageProgramValueSpecV1::Png { .. } => SdcppResidentValueCheckpointKind::Png,
             ImageProgramValueSpecV1::Tensor { .. } => {
                 SdcppResidentValueCheckpointKind::Tensor { shape: shape()? }
@@ -1534,7 +1491,49 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
                     "resident opaque artifact cannot be copied into a continuation".to_owned(),
                 ));
             }
-        };
+        })
+    }
+
+    fn capture_value_checkpoint(
+        &self,
+        plan: &ImageProgramPlanV1,
+        value: u16,
+    ) -> Result<ResidentProgramValueCheckpoint<SdcppResidentValueCheckpoint>> {
+        let specification = &plan
+            .values
+            .get(usize::from(value))
+            .ok_or_else(|| Error::Invalid(format!("resident value {value} is outside the plan")))?
+            .spec;
+        if let Some(bytes) = self.host_values.get(&value) {
+            if !matches!(specification, ImageProgramValueSpecV1::Png { .. }) {
+                return Err(Error::Incompatible(
+                    "only serialized PNG values may remain host-backed".to_owned(),
+                ));
+            }
+            return ResidentProgramValueCheckpoint::new(
+                value,
+                logit_loom_diffusion::image_program_value_content(bytes),
+                u64::try_from(bytes.len()).map_err(|_out_of_range| {
+                    Error::Invalid("resident value exceeds u64".to_owned())
+                })?,
+                SdcppResidentValueCheckpoint {
+                    bytes: bytes.clone(),
+                    kind: SdcppResidentValueCheckpointKind::Png,
+                },
+            );
+        }
+
+        let handle = self.handle(value)?;
+        let descriptor = self.descriptor(handle)?;
+        validate_descriptor(specification, &descriptor)?;
+        let bytes = self.copy_handle(handle)?;
+        let content = logit_loom_diffusion::image_program_value_content(&bytes);
+        if self.content_digest(handle)? != content {
+            return Err(Error::Incompatible(
+                "resident checkpoint copy changed value identity".to_owned(),
+            ));
+        }
+        let kind = self.checkpoint_kind(specification, value, &bytes, &descriptor)?;
         ResidentProgramValueCheckpoint::new(
             value,
             content,
@@ -1543,34 +1542,15 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
         )
     }
 
-    #[allow(clippy::too_many_lines)]
-    fn restore_value_checkpoint(
+    /// Imports one saved value and returns its handle. A serialized PNG stays
+    /// on the host and has none.
+    fn import_checkpoint(
         &mut self,
-        plan: &ImageProgramPlanV1,
-        checkpoint: ResidentProgramValueCheckpoint<SdcppResidentValueCheckpoint>,
-    ) -> Result<ImageProgramValueMeasurementV1> {
-        let value = checkpoint.value();
-        let expected_content = checkpoint.content().clone();
-        let saved = checkpoint.into_checkpoint();
-        let specification = &plan
-            .values
-            .get(usize::from(value))
-            .ok_or_else(|| Error::Invalid(format!("resident value {value} is outside the plan")))?
-            .spec;
-        if saved.bytes.is_empty()
-            || u64::try_from(saved.bytes.len())
-                .map_err(|_| Error::Invalid("resident value exceeds u64".to_owned()))?
-                > specification
-                    .maximum_bytes()
-                    .map_err(logit_loom_diffusion::Error::from)?
-            || logit_loom_diffusion::image_program_value_content(&saved.bytes) != expected_content
-        {
-            return Err(Error::Incompatible(
-                "resident value continuation bytes differ from their identity or bound".to_owned(),
-            ));
-        }
-
-        let handle = match saved.kind {
+        specification: &ImageProgramValueSpecV1,
+        value: u16,
+        saved: SdcppResidentValueCheckpoint,
+    ) -> Result<Option<ValueHandleV3>> {
+        Ok(match saved.kind {
             SdcppResidentValueCheckpointKind::Utf8(text)
                 if matches!(specification, ImageProgramValueSpecV1::Utf8 { .. })
                     && text.as_bytes() == saved.bytes =>
@@ -1583,20 +1563,7 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
                 height,
                 channels,
             } => {
-                let compatible = matches!(
-                    specification,
-                    ImageProgramValueSpecV1::Rgb8 { width: w, height: h }
-                        if (*w, *h, channels) == (width, height, 3)
-                ) || matches!(
-                    specification,
-                    ImageProgramValueSpecV1::Rgba8 { width: w, height: h }
-                        if (*w, *h, channels) == (width, height, 4)
-                ) || matches!(
-                    specification,
-                    ImageProgramValueSpecV1::Gray8 { width: w, height: h }
-                        if (*w, *h, channels) == (width, height, 1)
-                );
-                if !compatible {
+                if image_geometry(specification) != Some((width, height, channels)) {
                     return Err(Error::Incompatible(
                         "resident image continuation geometry differs".to_owned(),
                     ));
@@ -1613,7 +1580,7 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
                         "resident value {value} was restored twice"
                     )));
                 }
-                return Ok(host_measurement(value));
+                None
             }
             SdcppResidentValueCheckpointKind::Tensor { shape }
                 if matches!(specification, ImageProgramValueSpecV1::Tensor { .. }) =>
@@ -1650,12 +1617,10 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
                     ));
                 }
                 let values = f32_from_native_bytes(&saved.bytes)?;
-                if let Some(restored) = restored {
-                    self.checkpoint_states.insert(value, *restored);
-                }
-                if let Some(captured) = captured {
-                    self.captured_states.insert(value, *captured);
-                }
+                self.checkpoint_states
+                    .extend(restored.map(|restored| (value, *restored)));
+                self.captured_states
+                    .extend(captured.map(|captured| (value, *captured)));
                 Some(self.import_tensor(&values, &shape, true)?)
             }
             _ => {
@@ -1664,12 +1629,121 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
                         .to_owned(),
                 ));
             }
+        })
+    }
+
+    fn restore_value_checkpoint(
+        &mut self,
+        plan: &ImageProgramPlanV1,
+        checkpoint: ResidentProgramValueCheckpoint<SdcppResidentValueCheckpoint>,
+    ) -> Result<ImageProgramValueMeasurementV1> {
+        let value = checkpoint.value();
+        let expected_content = checkpoint.content().clone();
+        let saved = checkpoint.into_checkpoint();
+        let specification = &plan
+            .values
+            .get(usize::from(value))
+            .ok_or_else(|| Error::Invalid(format!("resident value {value} is outside the plan")))?
+            .spec;
+        if saved.bytes.is_empty()
+            || u64::try_from(saved.bytes.len())
+                .map_err(|_out_of_range| Error::Invalid("resident value exceeds u64".to_owned()))?
+                > specification
+                    .maximum_bytes()
+                    .map_err(logit_loom_diffusion::Error::from)?
+            || logit_loom_diffusion::image_program_value_content(&saved.bytes) != expected_content
+        {
+            return Err(Error::Incompatible(
+                "resident value continuation bytes differ from their identity or bound".to_owned(),
+            ));
+        }
+
+        let Some(handle) = self.import_checkpoint(specification, value, saved)? else {
+            return Ok(host_measurement(value));
         };
-        let handle = handle.ok_or_else(|| {
-            Error::Incompatible("resident continuation produced no native handle".to_owned())
-        })?;
         self.insert_handle(value, handle)?;
         self.measurement(plan, value, handle)
+    }
+
+    fn prepare_input(
+        &mut self,
+        plan: &ImageProgramPlanV1,
+        value: u16,
+        input: &InputBuffer<'_>,
+    ) -> Result<PreparedInput> {
+        let bytes = input.bytes();
+        Ok(match &plan.values[usize::from(value)].spec {
+            ImageProgramValueSpecV1::Utf8 { .. } => {
+                let text = std::str::from_utf8(bytes).map_err(|_not_utf8| {
+                    Error::Invalid(format!("resident text value {value} is not UTF-8"))
+                })?;
+                if text.is_empty() || text.contains('\0') {
+                    return Err(Error::Invalid(format!(
+                        "resident text value {value} is empty or contains NUL"
+                    )));
+                }
+                PreparedInput::Text {
+                    bytes: try_copy_bytes(bytes, "resident input value")?,
+                    text: text.to_owned(),
+                }
+            }
+            ImageProgramValueSpecV1::Rgb8 { width, height } => PreparedInput::Image {
+                bytes: try_copy_bytes(bytes, "resident input value")?,
+                width: *width,
+                height: *height,
+                channels: 3,
+            },
+            ImageProgramValueSpecV1::Rgba8 { width, height } => PreparedInput::Image {
+                bytes: try_copy_bytes(bytes, "resident input value")?,
+                width: *width,
+                height: *height,
+                channels: 4,
+            },
+            ImageProgramValueSpecV1::Gray8 { width, height } => PreparedInput::Image {
+                bytes: try_copy_bytes(bytes, "resident input value")?,
+                width: *width,
+                height: *height,
+                channels: 1,
+            },
+            ImageProgramValueSpecV1::Png { .. } => {
+                return Err(Error::Invalid(format!(
+                    "resident PNG value {value} cannot be an external native input"
+                )));
+            }
+            ImageProgramValueSpecV1::Tensor { tensor, .. } => PreparedInput::Tensor {
+                values: f32_from_le_bytes(bytes)?,
+                shape: i64_shape(&tensor.shape)?,
+            },
+            ImageProgramValueSpecV1::Checkpoint { .. } => {
+                let checkpoint = DiffusionCheckpoint::from_envelope_bytes(bytes)?;
+                PreparedInput::Checkpoint {
+                    envelope: try_copy_bytes(bytes, "resident input value")?,
+                    checkpoint,
+                }
+            }
+            ImageProgramValueSpecV1::Opaque {
+                opaque_kind: ImageOpaqueValueKindV1::LoraArtifact,
+                ..
+            } => {
+                let path = self
+                    .artifact_paths
+                    .resolve_lora_path(value, input)
+                    .map_err(|message| {
+                        Error::Invalid(format!(
+                            "resident LoRA value {value} path resolution failed: {message}"
+                        ))
+                    })?;
+                PreparedInput::Lora {
+                    path: path_c_string(&path)?,
+                    high_noise: lora_high_noise(plan, value)?,
+                }
+            }
+            ImageProgramValueSpecV1::Opaque { .. } => {
+                return Err(Error::Invalid(format!(
+                    "resident opaque value {value} cannot be an external input"
+                )));
+            }
+        })
     }
 
     fn prepare_inputs(
@@ -1690,86 +1764,7 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
                     binding.value
                 )));
             }
-            let bytes = input.bytes();
-            let value = match &plan.values[usize::from(binding.value)].spec {
-                ImageProgramValueSpecV1::Utf8 { .. } => {
-                    let text = std::str::from_utf8(bytes).map_err(|_| {
-                        Error::Invalid(format!(
-                            "resident text value {} is not UTF-8",
-                            binding.value
-                        ))
-                    })?;
-                    if text.is_empty() || text.contains('\0') {
-                        return Err(Error::Invalid(format!(
-                            "resident text value {} is empty or contains NUL",
-                            binding.value
-                        )));
-                    }
-                    PreparedInput::Text {
-                        bytes: try_copy_bytes(bytes, "resident input value")?,
-                        text: text.to_owned(),
-                    }
-                }
-                ImageProgramValueSpecV1::Rgb8 { width, height } => PreparedInput::Image {
-                    bytes: try_copy_bytes(bytes, "resident input value")?,
-                    width: *width,
-                    height: *height,
-                    channels: 3,
-                },
-                ImageProgramValueSpecV1::Rgba8 { width, height } => PreparedInput::Image {
-                    bytes: try_copy_bytes(bytes, "resident input value")?,
-                    width: *width,
-                    height: *height,
-                    channels: 4,
-                },
-                ImageProgramValueSpecV1::Gray8 { width, height } => PreparedInput::Image {
-                    bytes: try_copy_bytes(bytes, "resident input value")?,
-                    width: *width,
-                    height: *height,
-                    channels: 1,
-                },
-                ImageProgramValueSpecV1::Png { .. } => {
-                    return Err(Error::Invalid(format!(
-                        "resident PNG value {} cannot be an external native input",
-                        binding.value
-                    )));
-                }
-                ImageProgramValueSpecV1::Tensor { tensor, .. } => PreparedInput::Tensor {
-                    values: f32_from_le_bytes(bytes)?,
-                    shape: i64_shape(&tensor.shape)?,
-                },
-                ImageProgramValueSpecV1::Checkpoint { .. } => {
-                    let checkpoint = DiffusionCheckpoint::from_envelope_bytes(bytes)?;
-                    PreparedInput::Checkpoint {
-                        envelope: try_copy_bytes(bytes, "resident input value")?,
-                        checkpoint,
-                    }
-                }
-                ImageProgramValueSpecV1::Opaque {
-                    opaque_kind: ImageOpaqueValueKindV1::LoraArtifact,
-                    ..
-                } => {
-                    let path = self
-                        .artifact_paths
-                        .resolve_lora_path(binding.value, input)
-                        .map_err(|message| {
-                            Error::Invalid(format!(
-                                "resident LoRA value {} path resolution failed: {message}",
-                                binding.value
-                            ))
-                        })?;
-                    PreparedInput::Lora {
-                        path: path_c_string(&path)?,
-                        high_noise: lora_high_noise(plan, binding.value)?,
-                    }
-                }
-                ImageProgramValueSpecV1::Opaque { .. } => {
-                    return Err(Error::Invalid(format!(
-                        "resident opaque value {} cannot be an external input",
-                        binding.value
-                    )));
-                }
-            };
+            let value = self.prepare_input(plan, binding.value, input)?;
             prepared.push((binding.value, value));
         }
         Ok(prepared)
@@ -1979,6 +1974,18 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
         }
     }
 
+    /// Returns the handle bound to an optional role, or the empty handle.
+    fn role_handle(
+        &self,
+        native: &ImageProgramNativeStageV1,
+        role: ImageBufferRole,
+    ) -> Result<ValueHandleV3> {
+        Ok(value_for_role(native, role)?
+            .map(|value| self.handle(value))
+            .transpose()?
+            .unwrap_or(ValueHandleV3::EMPTY))
+    }
+
     fn prepare_diffusion_call(
         &self,
         program: &ImageProgramPlanV1,
@@ -1993,20 +2000,10 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
             .ok_or_else(|| {
                 Error::Invalid("positive conditioning is not an imported UTF-8 value".to_owned())
             })?;
-        let negative_value = value_for_role(native, ImageBufferRole::NegativeConditioning)?;
         let positive = self.handle(positive_value)?;
-        let negative = negative_value
-            .map(|value| self.handle(value))
-            .transpose()?
-            .unwrap_or(ValueHandleV3::EMPTY);
-        let init_image = value_for_role(native, ImageBufferRole::SourceImage)?
-            .map(|value| self.handle(value))
-            .transpose()?
-            .unwrap_or(ValueHandleV3::EMPTY);
-        let mask_image = value_for_role(native, ImageBufferRole::Mask)?
-            .map(|value| self.handle(value))
-            .transpose()?
-            .unwrap_or(ValueHandleV3::EMPTY);
+        let negative = self.role_handle(native, ImageBufferRole::NegativeConditioning)?;
+        let init_image = self.role_handle(native, ImageBufferRole::SourceImage)?;
+        let mask_image = self.role_handle(native, ImageBufferRole::Mask)?;
         let reference_images = native
             .inputs
             .iter()
@@ -2040,19 +2037,7 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
             })
             .collect::<Result<Vec<_>>>()?;
         let model_blocks = lower_model_block_operators(&native.operators)?;
-        let snapshot_steps = native
-            .observations
-            .iter()
-            .filter_map(|observation| {
-                if observation.kind != ObservationKind::Snapshot {
-                    return None;
-                }
-                match &observation.steps {
-                    StepSelector::Exact { steps } => steps.first().copied(),
-                    StepSelector::All => None,
-                }
-            })
-            .collect::<Vec<_>>();
+        let snapshot_steps = requested_snapshot_steps(native);
         let seed = fixed_seed(&native.seed)?;
         let schedule = native.schedule.clone().ok_or_else(|| {
             Error::Invalid("resident diffusion stage is missing a schedule".to_owned())
@@ -2086,7 +2071,6 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
         })
     }
 
-    #[allow(clippy::too_many_lines)]
     fn run_diffusion_call<'c>(
         &mut self,
         stage: &ImageProgramStageV1,
@@ -2096,16 +2080,8 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
         checkpoint: Option<SdcppResidentStageCheckpoint>,
         prepared: &PreparedDiffusionCall,
     ) -> Result<DiffusionCallOutcome<'c>> {
-        let request = ImageRequest::new(
-            prepared.prompt.clone(),
-            native.width,
-            native.height,
-            prepared.seed,
-            native.guidance_scale(),
-            prepared.schedule.clone(),
-        )?;
+        let request = diffusion_request(native, prepared)?;
         let bindings = self.runtime.execution_bindings()?;
-        let checkpoint_backend = bindings.backend.clone();
         let mut stage_program = ResidentStageProgram::new(
             native,
             stage
@@ -2114,11 +2090,10 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
                 .map_err(logit_loom_diffusion::Error::from)?,
             prepared.restore.clone(),
             checkpoint.map(|checkpoint| checkpoint.scheduler),
-            checkpoint_backend.clone(),
+            bindings.backend,
             cancellation,
             suspension,
         )?;
-        let profile = self.runtime.profile;
         let profile_receipt = self.runtime.profile_receipt.clone();
         let native_receipt = self.runtime.native_receipt.clone();
         let components = component_map(&profile_receipt, &native_receipt)?;
@@ -2127,24 +2102,9 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
             native.strength(),
             request.schedule().steps(),
         )?;
-        if let Some(checkpoint) = native.checkpoint_after_step {
-            validate_native_step_window(
-                "checkpoint",
-                checkpoint,
-                initial_step,
-                request.schedule().steps(),
-            )?;
-        }
-        for snapshot in &prepared.snapshot_steps {
-            validate_native_step_window(
-                "snapshot",
-                *snapshot,
-                initial_step,
-                request.schedule().steps(),
-            )?;
-        }
+        validate_step_windows(native, prepared, initial_step, request.schedule().steps())?;
         let mut callbacks = CallbackState::new_full_at(
-            profile,
+            self.runtime.profile,
             &profile_receipt,
             &native_receipt,
             &request,
@@ -2156,16 +2116,7 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
         let callback_pointer = (&raw mut callbacks).cast::<c_void>();
         let params = Self::diffusion_params(native, prepared)?;
         let mut snapshot_handles = vec![ValueHandleV3::EMPTY; prepared.snapshot_steps.len()];
-        let mut krea_call = match self.runtime.krea_activation.take() {
-            Some(activation) => {
-                let prepared = activation
-                    .verify_resident(self.runtime)
-                    .and_then(|()| Ok((activation.lower()?, activation.callback_state())));
-                self.runtime.krea_activation = Some(activation);
-                Some(prepared?)
-            }
-            None => None,
-        };
+        let mut krea_call = self.begin_krea_call()?;
         let krea_callback_pointer = krea_call
             .as_mut()
             .map_or(std::ptr::null_mut(), |(_, callback)| {
@@ -2177,7 +2128,7 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
         // SAFETY: Every handle and borrowed array remains live for this
         // synchronous call. Both callbacks contain panics and validate all
         // native descriptors before forming Rust slices.
-        let mut invocation = unsafe {
+        let invocation = unsafe {
             self.invoke_diffusion_native(
                 params,
                 prepared,
@@ -2191,15 +2142,58 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
         let native_time_ns = callbacks.native_time_ns();
         let actual_plan = callbacks.plan().cloned();
         drop(callbacks);
-        if let Some(error) = callback_error {
+        let error = callback_error.or_else(|| {
+            let (_, callback) = krea_call.as_mut()?;
+            callback.take_error()
+        });
+        if let Some(error) = error {
             return Err(Error::Callback(error));
         }
-        if let Some(error) = krea_call
-            .as_mut()
-            .and_then(|(_, callback)| callback.take_error())
-        {
-            return Err(Error::Callback(error));
+        self.finish_diffusion_call(
+            stage,
+            native,
+            prepared,
+            ReturnedDiffusionCall {
+                invocation,
+                krea_call,
+                snapshot_handles,
+                stage_program,
+                last_step,
+                actual_plan,
+                native_time_ns,
+            },
+        )
+    }
+
+    fn begin_krea_call(&mut self) -> Result<Option<(LoweredKreaActivation, KreaCallbackState)>> {
+        match self.runtime.krea_activation.take() {
+            Some(activation) => {
+                let prepared = activation
+                    .verify_resident(self.runtime)
+                    .and_then(|()| Ok((activation.lower()?, activation.callback_state())));
+                self.runtime.krea_activation = Some(activation);
+                prepared.map(Some)
+            }
+            None => Ok(None),
         }
+    }
+
+    fn finish_diffusion_call<'c>(
+        &mut self,
+        stage: &ImageProgramStageV1,
+        native: &ImageProgramNativeStageV1,
+        prepared: &PreparedDiffusionCall,
+        returned: ReturnedDiffusionCall<'c>,
+    ) -> Result<DiffusionCallOutcome<'c>> {
+        let ReturnedDiffusionCall {
+            mut invocation,
+            krea_call,
+            snapshot_handles,
+            mut stage_program,
+            last_step,
+            actual_plan,
+            native_time_ns,
+        } = returned;
         if invocation.status == ffi::STATUS_STOPPED {
             let step = last_step.ok_or_else(|| {
                 Error::Incompatible(
@@ -2240,27 +2234,7 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
         let model_block_applications =
             verified_model_block_applications(stage.stage, prepared, &invocation)?;
         let result = invocation.result;
-        let expected_checkpoint = native.checkpoint_after_step.is_some();
-        let observed_checkpoint = !result.checkpoint_state.is_empty();
-        let expected_restore = native.checkpoint_restore_at_step.is_some();
-        let observed_restore = stage_program.declared_restored;
-        let continuation_available = stage_program.continuation_restore.is_some();
-        let continuation_applied = stage_program.continuation_restored;
-        if result.abi_version != PROGRAM_ABI_VERSION
-            || result.primary.is_empty()
-            || result.snapshot_count != snapshot_handles.len()
-            || observed_checkpoint != expected_checkpoint
-            || observed_restore != expected_restore
-            || continuation_available != continuation_applied
-        {
-            return Err(Error::Incompatible(format!(
-                "resident diffusion accounting differs: ABI observed={} expected={PROGRAM_ABI_VERSION}; primary-empty={}; snapshots observed={} expected={}; checkpoint observed={observed_checkpoint} expected={expected_checkpoint}; restore observed={observed_restore} expected={expected_restore}; continuation available={continuation_available} applied={continuation_applied}",
-                result.abi_version,
-                result.primary.is_empty(),
-                result.snapshot_count,
-                snapshot_handles.len(),
-            )));
-        }
+        verify_diffusion_accounting(native, &result, snapshot_handles.len(), &stage_program)?;
         let actual_plan = actual_plan.ok_or_else(|| {
             Error::Incompatible("resident diffusion produced no exact step plan".to_owned())
         })?;
@@ -2323,7 +2297,6 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
     /// The callback state, every array nested beneath `params` and `prepared`,
     /// snapshot storage, and result storage must remain live for the complete
     /// synchronous native call.
-    #[allow(clippy::too_many_lines)]
     unsafe fn invoke_diffusion_native(
         &mut self,
         params: ProgramImageParamsV3,
@@ -2334,56 +2307,10 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
     ) -> Result<NativeDiffusionInvocation> {
         let arena = self.arena()?.as_ptr();
         if prepared.model_block_operators.is_empty() && krea_activation.is_none() {
-            let mut result = ProgramImageResultV3::default();
             // SAFETY: Forwarded from this method's caller contract.
-            let status = unsafe {
-                self.runtime.api.program_generate_image_v3(
-                    arena,
-                    &params,
-                    condition_callback,
-                    callback_pointer,
-                    step_callback,
-                    callback_pointer,
-                    snapshot_handles,
-                    &mut result,
-                )
-            };
-            return Ok(NativeDiffusionInvocation {
-                status,
-                result,
-                applications: Vec::new(),
-                transition_masks: Vec::new(),
-                transition_words_per_operator: 0,
-                krea_activation: None,
-            });
+            return unsafe { self.invoke_image_v3(&params, callback_pointer, snapshot_handles) };
         }
-        let step_count = params.sigma_count.checked_sub(1).ok_or_else(|| {
-            Error::Invalid("resident diffusion schedule has no transition".to_owned())
-        })?;
-        let transition_words_per_operator = if prepared.model_block_operators.is_empty() {
-            0
-        } else {
-            step_count.checked_add(63).ok_or_else(|| {
-                Error::Invalid("resident model-block transition count overflowed".to_owned())
-            })? / 64
-        };
-        let transition_mask_words = prepared
-            .model_block_operators
-            .len()
-            .checked_mul(transition_words_per_operator)
-            .ok_or_else(|| {
-                Error::Invalid("resident model-block transition mask overflowed".to_owned())
-            })?;
-        let mut applications =
-            vec![NativeModelBlockApplicationV5::default(); prepared.model_block_operators.len()];
-        let mut transition_masks = Vec::new();
-        transition_masks
-            .try_reserve_exact(transition_mask_words)
-            .map_err(|_| Error::Allocation {
-                what: "model-block transition masks",
-                bytes: (transition_mask_words as u64).saturating_mul(8),
-            })?;
-        transition_masks.resize(transition_mask_words, 0_u64);
+        let mut evidence = ModelBlockEvidence::new(&params, prepared)?;
         let params = ProgramImageParamsV5 {
             abi_version: MODEL_BLOCK_ABI_VERSION,
             image: params,
@@ -2391,86 +2318,16 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
             model_block_operator_count: prepared.model_block_operators.len(),
         };
         if let Some((activation, activation_callback_pointer)) = krea_activation {
-            let mut captures = try_filled(
-                KreaCaptureResultV6::default(),
-                activation.captures.len(),
-                "Krea capture results",
-            )?;
-            let mut activation_applications = try_filled(
-                KreaApplicationResultV6::default(),
-                activation.operations.len(),
-                "Krea application results",
-            )?;
-            let params = ProgramImageParamsV6 {
-                abi_version: crate::KREA_ACTIVATION_ABI_VERSION,
-                image: params,
-                captures: pointer_or_null(&activation.captures),
-                capture_count: activation.captures.len(),
-                operations: pointer_or_null(&activation.operations),
-                operation_count: activation.operations.len(),
-                maximum_host_bytes: self
-                    .runtime
-                    .krea_activation
-                    .as_ref()
-                    .map_or(0, |installed| installed.plan.maximum_host_bytes),
-                maximum_device_bytes: self
-                    .runtime
-                    .krea_activation
-                    .as_ref()
-                    .map_or(0, |installed| installed.plan.maximum_device_bytes),
-                maximum_applications: self
-                    .runtime
-                    .krea_activation
-                    .as_ref()
-                    .map_or(0, |installed| installed.plan.maximum_applications),
-            };
-            let mut result = ProgramImageResultV6::default();
             // SAFETY: Forwarded from this method's caller contract.
-            let status = unsafe {
-                self.runtime.api.program_generate_image_v6(
-                    arena,
-                    &params,
-                    condition_callback,
+            return unsafe {
+                self.invoke_krea_v6(
+                    params,
                     callback_pointer,
-                    step_callback,
-                    callback_pointer,
-                    krea_event_callback,
-                    activation_callback_pointer,
                     snapshot_handles,
-                    &mut applications,
-                    &mut transition_masks,
-                    &mut captures,
-                    &mut activation_applications,
-                    &mut result,
+                    (activation, activation_callback_pointer),
+                    evidence,
                 )
             };
-            if result.abi_version != crate::KREA_ACTIVATION_ABI_VERSION
-                || result.image.abi_version != MODEL_BLOCK_ABI_VERSION
-                || result.image.image.abi_version != PROGRAM_ABI_VERSION
-                || result.image.model_block_application_count != applications.len()
-                || result.image.transition_words_per_operator != transition_words_per_operator
-                || result.image.controls_cleared != 1
-                || result.capture_count != captures.len()
-                || result.operation_count != activation_applications.len()
-                || result.activation_controls_cleared != 1
-            {
-                return Err(Error::Poisoned(
-                    "native Krea activation evidence or cleanup attestation differs".to_owned(),
-                ));
-            }
-            return Ok(NativeDiffusionInvocation {
-                status,
-                result: result.image.image,
-                applications,
-                transition_masks,
-                transition_words_per_operator,
-                krea_activation: Some(NativeKreaInvocation {
-                    captures,
-                    applications: activation_applications,
-                    peak_host_bytes: result.peak_host_bytes,
-                    peak_device_bytes: result.peak_device_bytes,
-                }),
-            });
         }
         let mut result = ProgramImageResultV5::default();
         // SAFETY: Forwarded from this method's caller contract.
@@ -2483,15 +2340,15 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
                 step_callback,
                 callback_pointer,
                 snapshot_handles,
-                &mut applications,
-                &mut transition_masks,
+                &mut evidence.applications,
+                &mut evidence.transition_masks,
                 &mut result,
             )
         };
         if result.abi_version != MODEL_BLOCK_ABI_VERSION
             || result.image.abi_version != PROGRAM_ABI_VERSION
-            || result.model_block_application_count != applications.len()
-            || result.transition_words_per_operator != transition_words_per_operator
+            || result.model_block_application_count != evidence.applications.len()
+            || result.transition_words_per_operator != evidence.transition_words_per_operator
             || result.controls_cleared != 1
         {
             return Err(Error::Poisoned(
@@ -2501,10 +2358,129 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
         Ok(NativeDiffusionInvocation {
             status,
             result: result.image,
-            applications,
-            transition_masks,
-            transition_words_per_operator,
+            applications: evidence.applications,
+            transition_masks: evidence.transition_masks,
+            transition_words_per_operator: evidence.transition_words_per_operator,
             krea_activation: None,
+        })
+    }
+
+    /// # Safety
+    ///
+    /// The caller upholds the contract of [`Self::invoke_diffusion_native`].
+    unsafe fn invoke_image_v3(
+        &self,
+        params: &ProgramImageParamsV3,
+        callback_pointer: *mut c_void,
+        snapshot_handles: &mut [ValueHandleV3],
+    ) -> Result<NativeDiffusionInvocation> {
+        let mut result = ProgramImageResultV3::default();
+        // SAFETY: Forwarded from this method's caller contract.
+        let status = unsafe {
+            self.runtime.api.program_generate_image_v3(
+                self.arena()?.as_ptr(),
+                params,
+                condition_callback,
+                callback_pointer,
+                step_callback,
+                callback_pointer,
+                snapshot_handles,
+                &mut result,
+            )
+        };
+        Ok(NativeDiffusionInvocation {
+            status,
+            result,
+            applications: Vec::new(),
+            transition_masks: Vec::new(),
+            transition_words_per_operator: 0,
+            krea_activation: None,
+        })
+    }
+
+    /// # Safety
+    ///
+    /// The caller upholds the contract of [`Self::invoke_diffusion_native`].
+    unsafe fn invoke_krea_v6(
+        &self,
+        params: ProgramImageParamsV5,
+        callback_pointer: *mut c_void,
+        snapshot_handles: &mut [ValueHandleV3],
+        (activation, activation_callback_pointer): (&LoweredKreaActivation, *mut c_void),
+        mut evidence: ModelBlockEvidence,
+    ) -> Result<NativeDiffusionInvocation> {
+        let installed = self
+            .runtime
+            .krea_activation
+            .as_ref()
+            .map(|installed| &installed.plan);
+        let mut captures = try_filled(
+            KreaCaptureResultV6::default(),
+            activation.captures.len(),
+            "Krea capture results",
+        )?;
+        let mut activation_applications = try_filled(
+            KreaApplicationResultV6::default(),
+            activation.operations.len(),
+            "Krea application results",
+        )?;
+        let params = ProgramImageParamsV6 {
+            abi_version: crate::KREA_ACTIVATION_ABI_VERSION,
+            image: params,
+            captures: pointer_or_null(&activation.captures),
+            capture_count: activation.captures.len(),
+            operations: pointer_or_null(&activation.operations),
+            operation_count: activation.operations.len(),
+            maximum_host_bytes: installed.map_or(0, |plan| plan.maximum_host_bytes),
+            maximum_device_bytes: installed.map_or(0, |plan| plan.maximum_device_bytes),
+            maximum_applications: installed.map_or(0, |plan| plan.maximum_applications),
+        };
+        let mut result = ProgramImageResultV6::default();
+        // SAFETY: Forwarded from this method's caller contract.
+        let status = unsafe {
+            self.runtime.api.program_generate_image_v6(
+                self.arena()?.as_ptr(),
+                &params,
+                condition_callback,
+                callback_pointer,
+                step_callback,
+                callback_pointer,
+                krea_event_callback,
+                activation_callback_pointer,
+                snapshot_handles,
+                &mut evidence.applications,
+                &mut evidence.transition_masks,
+                &mut captures,
+                &mut activation_applications,
+                &mut result,
+            )
+        };
+        if result.abi_version != crate::KREA_ACTIVATION_ABI_VERSION
+            || result.image.abi_version != MODEL_BLOCK_ABI_VERSION
+            || result.image.image.abi_version != PROGRAM_ABI_VERSION
+            || result.image.model_block_application_count != evidence.applications.len()
+            || result.image.transition_words_per_operator != evidence.transition_words_per_operator
+            || result.image.controls_cleared != 1
+            || result.capture_count != captures.len()
+            || result.operation_count != activation_applications.len()
+            || result.activation_controls_cleared != 1
+        {
+            return Err(Error::Poisoned(
+                "native Krea activation evidence or cleanup attestation differs".to_owned(),
+            ));
+        }
+        Ok(NativeDiffusionInvocation {
+            status,
+            result: result.image.image,
+            applications: evidence.applications,
+            transition_masks: evidence.transition_masks,
+            transition_words_per_operator: evidence.transition_words_per_operator,
+            krea_activation: Some(NativeKreaInvocation {
+                captures,
+                applications: activation_applications,
+                peak_host_bytes: result.peak_host_bytes,
+                peak_device_bytes: result.peak_device_bytes,
+            }),
         })
     }
 
@@ -2518,13 +2494,14 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
             positive_conditioning: prepared.positive,
             negative_conditioning: prepared.negative,
             width: i32::try_from(native.width)
-                .map_err(|_| Error::Invalid("resident width exceeds i32".to_owned()))?,
-            height: i32::try_from(native.height)
-                .map_err(|_| Error::Invalid("resident height exceeds i32".to_owned()))?,
+                .map_err(|_out_of_range| Error::Invalid("resident width exceeds i32".to_owned()))?,
+            height: i32::try_from(native.height).map_err(|_out_of_range| {
+                Error::Invalid("resident height exceeds i32".to_owned())
+            })?,
             output_format: prepared.output.format,
             maximum_output_bytes: prepared.output.maximum_bytes,
             seed: i64::try_from(prepared.seed)
-                .map_err(|_| Error::Invalid("resident seed exceeds i64".to_owned()))?,
+                .map_err(|_out_of_range| Error::Invalid("resident seed exceeds i64".to_owned()))?,
             cfg_scale: native.guidance_scale(),
             strength: native.strength(),
             sigmas: prepared.schedule.sigmas.as_ptr(),
@@ -2618,8 +2595,9 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
             .enumerate()
             .filter(|(_, observation)| observation.kind == ObservationKind::Snapshot)
             .map(|(index, _)| {
-                u16::try_from(index)
-                    .map_err(|_| Error::Invalid("observation index exceeds u16".to_owned()))
+                u16::try_from(index).map_err(|_out_of_range| {
+                    Error::Invalid("observation index exceeds u16".to_owned())
+                })
             })
             .collect::<Result<Vec<_>>>()?;
         let mut contents = Vec::with_capacity(snapshot_handles.len());
@@ -2741,7 +2719,7 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
     fn copy_handle_into(&self, handle: ValueHandleV3, output: &mut [u8]) -> Result<usize> {
         let descriptor = self.descriptor(handle)?;
         let length = usize::try_from(descriptor.bytes)
-            .map_err(|_| Error::Invalid("resident value exceeds usize".to_owned()))?;
+            .map_err(|_out_of_range| Error::Invalid("resident value exceeds usize".to_owned()))?;
         if output.len() < length {
             return Err(Error::Output(
                 "resident caller-owned output allocation is undersized".to_owned(),
@@ -2881,7 +2859,7 @@ fn lower_model_block_operators(
         .map(|((operator_index, operator), selected_steps)| {
             let installed = InstalledModelBlockResidualScale::from_invocation(operator)?;
             Ok(ModelBlockOperatorV5 {
-                operator_index: u32::try_from(operator_index).map_err(|_| {
+                operator_index: u32::try_from(operator_index).map_err(|_out_of_range| {
                     Error::Invalid("resident model-block operator index exceeds u32".to_owned())
                 })?,
                 component: ffi::MODEL_COMPONENT_KREA2_V5,
@@ -2902,6 +2880,50 @@ fn lower_model_block_operators(
         steps,
         operators: native,
     })
+}
+
+/// Output storage for the model-block evidence of one native call.
+struct ModelBlockEvidence {
+    applications: Vec<NativeModelBlockApplicationV5>,
+    transition_masks: Vec<u64>,
+    transition_words_per_operator: usize,
+}
+
+impl ModelBlockEvidence {
+    fn new(params: &ProgramImageParamsV3, prepared: &PreparedDiffusionCall) -> Result<Self> {
+        let step_count = params.sigma_count.checked_sub(1).ok_or_else(|| {
+            Error::Invalid("resident diffusion schedule has no transition".to_owned())
+        })?;
+        let transition_words_per_operator = if prepared.model_block_operators.is_empty() {
+            0
+        } else {
+            step_count.checked_add(63).ok_or_else(|| {
+                Error::Invalid("resident model-block transition count overflowed".to_owned())
+            })? / 64
+        };
+        let transition_mask_words = prepared
+            .model_block_operators
+            .len()
+            .checked_mul(transition_words_per_operator)
+            .ok_or_else(|| {
+                Error::Invalid("resident model-block transition mask overflowed".to_owned())
+            })?;
+        let applications =
+            vec![NativeModelBlockApplicationV5::default(); prepared.model_block_operators.len()];
+        let mut transition_masks = Vec::new();
+        transition_masks
+            .try_reserve_exact(transition_mask_words)
+            .map_err(|_refused| Error::Allocation {
+                what: "model-block transition masks",
+                bytes: (transition_mask_words as u64).saturating_mul(8),
+            })?;
+        transition_masks.resize(transition_mask_words, 0_u64);
+        Ok(Self {
+            applications,
+            transition_masks,
+            transition_words_per_operator,
+        })
+    }
 }
 
 struct NativeDiffusionInvocation {
@@ -2979,7 +3001,7 @@ fn verified_model_block_applications(
                 })?;
             Ok(ModelBlockApplicationV1 {
                 stage,
-                operator: u16::try_from(operator.operator_index).map_err(|_| {
+                operator: u16::try_from(operator.operator_index).map_err(|_out_of_range| {
                     Error::Poisoned("native model-block operator exceeds u16".to_owned())
                 })?,
                 loaded_model_blocks: application.loaded_model_blocks,
@@ -2993,6 +3015,17 @@ fn verified_model_block_applications(
             })
         })
         .collect()
+}
+
+/// One synchronous native call after its callbacks ended without an error.
+struct ReturnedDiffusionCall<'a> {
+    invocation: NativeDiffusionInvocation,
+    krea_call: Option<(LoweredKreaActivation, KreaCallbackState)>,
+    snapshot_handles: Vec<ValueHandleV3>,
+    stage_program: ResidentStageProgram<'a>,
+    last_step: Option<u32>,
+    actual_plan: Option<DiffusionPlan>,
+    native_time_ns: Option<u64>,
 }
 
 struct CompletedDiffusionCall<'a> {
@@ -3281,11 +3314,12 @@ fn value_for_role(stage: &ImageProgramNativeStageV1, role: ImageBufferRole) -> R
 /// The host allocator is the authority on size: a request it cannot satisfy is
 /// returned as [`Error::Allocation`] instead of aborting the process.
 pub(crate) fn try_zeroed_bytes(bytes: u64, what: &'static str) -> Result<Vec<u8>> {
-    let length = usize::try_from(bytes).map_err(|_| Error::Allocation { what, bytes })?;
+    let length =
+        usize::try_from(bytes).map_err(|_out_of_range| Error::Allocation { what, bytes })?;
     let mut buffer = Vec::new();
     buffer
         .try_reserve_exact(length)
-        .map_err(|_| Error::Allocation { what, bytes })?;
+        .map_err(|_refused| Error::Allocation { what, bytes })?;
     buffer.resize(length, 0);
     Ok(buffer)
 }
@@ -3302,7 +3336,7 @@ pub(crate) fn try_filled<T: Clone>(value: T, length: usize, what: &'static str) 
     let mut buffer = Vec::new();
     buffer
         .try_reserve_exact(length)
-        .map_err(|_| Error::Allocation {
+        .map_err(|_refused| Error::Allocation {
             what,
             bytes: (length as u64).saturating_mul(size_of::<T>() as u64),
         })?;
@@ -3316,7 +3350,7 @@ pub(crate) fn try_copy_slice<T: Clone>(source: &[T], what: &'static str) -> Resu
     let mut buffer = Vec::new();
     buffer
         .try_reserve_exact(source.len())
-        .map_err(|_| Error::Allocation {
+        .map_err(|_refused| Error::Allocation {
             what,
             bytes: (source.len() as u64).saturating_mul(size_of::<T>() as u64),
         })?;
@@ -3329,7 +3363,7 @@ fn try_copy_bytes(source: &[u8], what: &'static str) -> Result<Vec<u8>> {
     let mut buffer = Vec::new();
     buffer
         .try_reserve_exact(source.len())
-        .map_err(|_| Error::Allocation {
+        .map_err(|_refused| Error::Allocation {
             what,
             bytes: source.len() as u64,
         })?;
@@ -3373,8 +3407,9 @@ fn i64_shape(shape: &[u64]) -> Result<Vec<i64>> {
     shape
         .iter()
         .map(|dimension| {
-            i64::try_from(*dimension)
-                .map_err(|_| Error::Invalid("resident tensor dimension exceeds i64".to_owned()))
+            i64::try_from(*dimension).map_err(|_out_of_range| {
+                Error::Invalid("resident tensor dimension exceeds i64".to_owned())
+            })
         })
         .collect()
 }
@@ -3385,6 +3420,90 @@ fn pointer_or_null<T>(values: &[T]) -> *const T {
     } else {
         values.as_ptr()
     }
+}
+
+fn requested_snapshot_steps(native: &ImageProgramNativeStageV1) -> Vec<u32> {
+    native
+        .observations
+        .iter()
+        .filter_map(|observation| {
+            if observation.kind != ObservationKind::Snapshot {
+                return None;
+            }
+            match &observation.steps {
+                StepSelector::Exact { steps } => steps.first().copied(),
+                StepSelector::All => None,
+            }
+        })
+        .collect()
+}
+
+fn image_geometry(specification: &ImageProgramValueSpecV1) -> Option<(u32, u32, u32)> {
+    match specification {
+        ImageProgramValueSpecV1::Rgb8 { width, height } => Some((*width, *height, 3)),
+        ImageProgramValueSpecV1::Rgba8 { width, height } => Some((*width, *height, 4)),
+        ImageProgramValueSpecV1::Gray8 { width, height } => Some((*width, *height, 1)),
+        _ => None,
+    }
+}
+
+fn diffusion_request(
+    native: &ImageProgramNativeStageV1,
+    prepared: &PreparedDiffusionCall,
+) -> Result<ImageRequest> {
+    ImageRequest::new(
+        prepared.prompt.clone(),
+        native.width,
+        native.height,
+        prepared.seed,
+        native.guidance_scale(),
+        prepared.schedule.clone(),
+    )
+}
+
+fn validate_step_windows(
+    native: &ImageProgramNativeStageV1,
+    prepared: &PreparedDiffusionCall,
+    initial_step: u32,
+    steps: usize,
+) -> Result<()> {
+    if let Some(checkpoint) = native.checkpoint_after_step {
+        validate_native_step_window("checkpoint", checkpoint, initial_step, steps)?;
+    }
+    for snapshot in &prepared.snapshot_steps {
+        validate_native_step_window("snapshot", *snapshot, initial_step, steps)?;
+    }
+    Ok(())
+}
+
+fn verify_diffusion_accounting(
+    native: &ImageProgramNativeStageV1,
+    result: &ProgramImageResultV3,
+    snapshots: usize,
+    stage_program: &ResidentStageProgram<'_>,
+) -> Result<()> {
+    let expected_checkpoint = native.checkpoint_after_step.is_some();
+    let observed_checkpoint = !result.checkpoint_state.is_empty();
+    let expected_restore = native.checkpoint_restore_at_step.is_some();
+    let observed_restore = stage_program.declared_restored;
+    let continuation_available = stage_program.continuation_restore.is_some();
+    let continuation_applied = stage_program.continuation_restored;
+    if result.abi_version != PROGRAM_ABI_VERSION
+        || result.primary.is_empty()
+        || result.snapshot_count != snapshots
+        || observed_checkpoint != expected_checkpoint
+        || observed_restore != expected_restore
+        || continuation_available != continuation_applied
+    {
+        return Err(Error::Incompatible(format!(
+            "resident diffusion accounting differs: ABI observed={} expected={PROGRAM_ABI_VERSION}; primary-empty={}; snapshots observed={} expected={}; checkpoint observed={observed_checkpoint} expected={expected_checkpoint}; restore observed={observed_restore} expected={expected_restore}; continuation available={continuation_available} applied={continuation_applied}",
+            result.abi_version,
+            result.primary.is_empty(),
+            result.snapshot_count,
+            snapshots,
+        )));
+    }
+    Ok(())
 }
 
 fn validate_descriptor(
@@ -3401,24 +3520,19 @@ fn validate_descriptor(
             "native value byte length exceeds its logical specification".to_owned(),
         ));
     }
+    let image = |width: u32, height: u32, channels: u32| {
+        descriptor.kind == ffi::VALUE_IMAGE_V3
+            && descriptor.width == width
+            && descriptor.height == height
+            && descriptor.channels == channels
+            && descriptor.bytes == u64::from(width) * u64::from(height) * u64::from(channels)
+    };
     let valid = match specification {
         ImageProgramValueSpecV1::Utf8 { .. } | ImageProgramValueSpecV1::Checkpoint { .. } => {
             descriptor.kind == ffi::VALUE_BYTES_V3
         }
-        ImageProgramValueSpecV1::Rgb8 { width, height } => {
-            descriptor.kind == ffi::VALUE_IMAGE_V3
-                && descriptor.width == *width
-                && descriptor.height == *height
-                && descriptor.channels == 3
-                && descriptor.bytes == u64::from(*width) * u64::from(*height) * 3
-        }
-        ImageProgramValueSpecV1::Rgba8 { width, height } => {
-            descriptor.kind == ffi::VALUE_IMAGE_V3
-                && descriptor.width == *width
-                && descriptor.height == *height
-                && descriptor.channels == 4
-                && descriptor.bytes == u64::from(*width) * u64::from(*height) * 4
-        }
+        ImageProgramValueSpecV1::Rgb8 { width, height } => image(*width, *height, 3),
+        ImageProgramValueSpecV1::Rgba8 { width, height } => image(*width, *height, 4),
         ImageProgramValueSpecV1::Png {
             width,
             height,
@@ -3430,13 +3544,7 @@ fn validate_descriptor(
                 && descriptor.height == *height
                 && descriptor.channels == color.channels()
         }
-        ImageProgramValueSpecV1::Gray8 { width, height } => {
-            descriptor.kind == ffi::VALUE_IMAGE_V3
-                && descriptor.width == *width
-                && descriptor.height == *height
-                && descriptor.channels == 1
-                && descriptor.bytes == u64::from(*width) * u64::from(*height)
-        }
+        ImageProgramValueSpecV1::Gray8 { width, height } => image(*width, *height, 1),
         ImageProgramValueSpecV1::Tensor { tensor, .. } => {
             let rank = usize::try_from(descriptor.rank).ok();
             descriptor.kind == ffi::VALUE_TENSOR_V3
@@ -3533,7 +3641,7 @@ impl NativeHashState {
         hasher.update(b"logit-loom\0");
         hasher.update(
             &u64::try_from(domain.len())
-                .map_err(|_| Error::Invalid("digest domain exceeds u64".to_owned()))?
+                .map_err(|_out_of_range| Error::Invalid("digest domain exceeds u64".to_owned()))?
                 .to_le_bytes(),
         );
         hasher.update(domain);
@@ -3559,7 +3667,7 @@ unsafe extern "C" fn hash_native_value(
     // readable byte span. The callback never retains either pointer.
     let state = unsafe { &mut *data.cast::<NativeHashState>() };
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let count = u64::try_from(byte_count).map_err(|_| ())?;
+        let count = u64::try_from(byte_count).map_err(|_out_of_range| ())?;
         let next = state.seen.checked_add(count).ok_or(())?;
         if next > state.expected {
             return Err(());

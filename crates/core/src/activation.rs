@@ -216,6 +216,7 @@ pub enum TextTensorSiteV1 {
 
 impl TextTensorSiteV1 {
     /// Returns the stable site family.
+    #[must_use]
     pub const fn family(&self) -> TextTensorSiteFamilyV1 {
         match self {
             Self::LayerOutput { .. } => TextTensorSiteFamilyV1::LayerOutput,
@@ -227,6 +228,7 @@ impl TextTensorSiteV1 {
     }
 
     /// Returns the selected layer for built-in layer-scoped sites.
+    #[must_use]
     pub const fn layer(&self) -> Option<u32> {
         match self {
             Self::LayerOutput { layer }
@@ -238,6 +240,7 @@ impl TextTensorSiteV1 {
     }
 
     /// Returns the required element representation.
+    #[must_use]
     pub const fn element_type(&self) -> TextTensorElementTypeV1 {
         match self {
             Self::SelectedExperts { .. } => TextTensorElementTypeV1::I32,
@@ -350,6 +353,7 @@ pub struct CausalPositionRangeV1 {
 impl CausalPositionRangeV1 {
     /// Returns whether the range is reversed and therefore selects no
     /// positions.
+    #[must_use]
     pub const fn is_empty(self) -> bool {
         self.start > self.end
     }
@@ -369,6 +373,7 @@ impl CausalPositionRangeV1 {
     }
 
     /// Returns whether the inclusive range contains a position.
+    #[must_use]
     pub const fn contains(self, position: u64) -> bool {
         position >= self.start && position <= self.end
     }
@@ -404,7 +409,7 @@ impl ActivationCapturePositionsV1 {
                         )
                     })
                 })?;
-                let count = u32::try_from(count).map_err(|_| {
+                let count = u32::try_from(count).map_err(|_out_of_range| {
                     CoreError::invalid("activation capture positions", "position count exceeds u32")
                 })?;
                 if count > MAX_ACTIVATION_CAPTURE_POSITIONS {
@@ -421,6 +426,7 @@ impl ActivationCapturePositionsV1 {
     /// Returns whether an explicit range selection contains a position.
     ///
     /// Last-prefill selection is resolved by the adapter and returns `false`.
+    #[must_use]
     pub fn contains_explicit(&self, position: u64) -> bool {
         match self {
             Self::LastPrefillToken => false,
@@ -569,7 +575,7 @@ impl ActivationStatisticsV1 {
     /// # Errors
     ///
     /// Returns an error for an empty or non-finite row.
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         reason = "bounded f32 rows are accumulated in f64 and intentionally represented as f32 bits"
@@ -718,6 +724,7 @@ impl ActivationCapturedDataV1 {
     }
 
     /// Returns the exact row identity.
+    #[must_use]
     pub const fn data_identity(&self) -> &Digest {
         match self {
             Self::Digest { data, .. }
@@ -728,6 +735,7 @@ impl ActivationCapturedDataV1 {
     }
 
     /// Returns the retained element count.
+    #[must_use]
     pub fn elements(&self) -> u32 {
         match self {
             Self::Digest { elements, .. } | Self::Statistics { elements, .. } => *elements,
@@ -1123,6 +1131,7 @@ impl ActivationVectorBankV1 {
     }
 
     /// Returns one sparse row by exact layer.
+    #[must_use]
     pub fn row(&self, layer: u32) -> Option<&[f32]> {
         self.rows
             .binary_search_by_key(&layer, |row| row.layer)
@@ -1131,8 +1140,9 @@ impl ActivationVectorBankV1 {
     }
 
     fn canonical_data_identity(&self) -> Result<Digest, CoreError> {
-        let row_count = u32::try_from(self.rows.len())
-            .map_err(|_| CoreError::invalid("activation vector bank", "row count exceeds u32"))?;
+        let row_count = u32::try_from(self.rows.len()).map_err(|_out_of_range| {
+            CoreError::invalid("activation vector bank", "row count exceeds u32")
+        })?;
         let capacity = self
             .rows
             .len()
@@ -1198,6 +1208,7 @@ impl ActivationPositionScopeV1 {
     }
 
     /// Returns whether this scope contains a causal position.
+    #[must_use]
     pub fn contains(&self, position: u64) -> bool {
         match self {
             Self::All => true,
@@ -1515,7 +1526,7 @@ fn validate_finite_row(values: &[f32], field: &'static str) -> Result<(), CoreEr
 
 fn bounded_element_count(values: usize, field: &'static str) -> Result<u32, CoreError> {
     let elements = u32::try_from(values)
-        .map_err(|_| CoreError::invalid(field, "element count exceeds u32"))?;
+        .map_err(|_out_of_range| CoreError::invalid(field, "element count exceeds u32"))?;
     if elements == 0 || u64::from(elements) > MAX_ACTIVATION_ELEMENTS {
         return Err(CoreError::invalid(
             field,
@@ -1737,7 +1748,7 @@ mod tests {
                 sites: vec![TextTensorSiteV1::LayerOutput { layer: 0 }],
                 phase: ActivationPhaseV1::Generation,
                 positions: ActivationPositionScopeV1::All,
-                vector_bank: bank.clone(),
+                vector_bank: bank,
                 operator: ActivationOperatorV1::ScaledAdd,
                 scale_bits: 0.5_f32.to_bits(),
             }],

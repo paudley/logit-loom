@@ -233,7 +233,7 @@ revision; an uncommitted sibling checkout is not an activatable dependency.
   Tokens must never appear in process arguments, logs, receipts, dry-run
   output, or persisted manifests.
 - Public profiles may reference gated artifacts and their licenses but must
-  not redistribute them or infer acceptance on the operator's behalf.
+  not redistribute them or infer acceptance.
 
 ## Diffusion contracts
 

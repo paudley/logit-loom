@@ -2,6 +2,8 @@
 
 //! Inspects the versioned companion ABI without loading a model.
 
+#![expect(clippy::disallowed_methods, reason = "this example prints its result")]
+
 use std::io::{self, Write as _};
 
 use logit_loom_diffusion_sdcpp::probe_companion;

@@ -66,6 +66,7 @@ impl Profile {
     ];
 
     /// Returns the catalog profile ID.
+    #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
             Self::MiniT2iB16 => "minit2i-b16",
@@ -80,6 +81,7 @@ impl Profile {
 
     /// Returns the artifact family token this profile's component media
     /// types carry, as in `application/vnd.logit-loom.<family>-<role>+<format>`.
+    #[must_use]
     pub const fn artifact_family(self) -> &'static str {
         match self {
             Self::MiniT2iB16 => "minit2i",
@@ -93,6 +95,7 @@ impl Profile {
     }
 
     /// Returns the profile whose artifact family token is `family`.
+    #[must_use]
     pub fn from_artifact_family(family: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
@@ -117,6 +120,7 @@ impl Profile {
     /// pinned revision: the FLUX.2 VAE packs 128 channels at 16x, the
     /// Qwen-Image 2.1 VAE 64 channels at 16x, every other diffusion
     /// transformer here uses 16 channels at 8x.
+    #[must_use]
     pub const fn latent_geometry(self) -> Option<LatentGeometry> {
         match self {
             Self::MiniT2iB16 => None,
@@ -137,6 +141,7 @@ impl Profile {
 
     /// Returns whether the profile loads an explicit VAE that direct VAE
     /// encode and decode operations can address.
+    #[must_use]
     pub const fn has_explicit_vae(self) -> bool {
         self.latent_geometry().is_some()
     }
@@ -146,6 +151,7 @@ impl Profile {
     ///
     /// Those hooks are patched into Krea 2's transformer class only; for any
     /// other model they do not exist to be called.
+    #[must_use]
     pub const fn has_krea_block_mechanics(self) -> bool {
         matches!(self, Self::Krea2Turbo)
     }
@@ -296,6 +302,7 @@ impl ProfileArtifacts {
     }
 
     /// Returns the profile selected by this component shape.
+    #[must_use]
     pub const fn profile(&self) -> Profile {
         match self {
             Self::MiniT2i { .. } => Profile::MiniT2iB16,
@@ -452,14 +459,13 @@ impl ImageRequest {
         // checked before anything is reserved, so an extreme count is refused
         // without allocating.
         let steps_u16 = u16::try_from(steps)
-            .map_err(|_| Error::Invalid("Euler step count exceeds u16".to_owned()))?;
+            .map_err(|_out_of_range| Error::Invalid("Euler step count exceeds u16".to_owned()))?;
         let divisor = f32::from(steps_u16);
         let mut sigmas = Vec::with_capacity(usize::from(steps_u16) + 1);
         for step in 0..=steps {
-            let numerator = f32::from(
-                u16::try_from(steps - step)
-                    .map_err(|_| Error::Invalid("Euler step count exceeds u16".to_owned()))?,
-            );
+            let numerator = f32::from(u16::try_from(steps - step).map_err(|_out_of_range| {
+                Error::Invalid("Euler step count exceeds u16".to_owned())
+            })?);
             sigmas.push(numerator / divisor);
         }
         let implementation =
@@ -470,31 +476,37 @@ impl ImageRequest {
     }
 
     /// Returns the exact prompt.
+    #[must_use]
     pub fn prompt(&self) -> &str {
         &self.prompt
     }
 
     /// Returns output width.
+    #[must_use]
     pub const fn width(&self) -> u32 {
         self.width
     }
 
     /// Returns output height.
+    #[must_use]
     pub const fn height(&self) -> u32 {
         self.height
     }
 
     /// Returns the exact random seed.
+    #[must_use]
     pub const fn seed(&self) -> u64 {
         self.seed
     }
 
     /// Returns text guidance scale.
+    #[must_use]
     pub const fn cfg_scale(&self) -> f32 {
         self.cfg_scale
     }
 
     /// Returns the exact custom sigma schedule.
+    #[must_use]
     pub const fn schedule(&self) -> &DiffusionSchedule {
         &self.schedule
     }
@@ -961,11 +973,13 @@ pub struct DiffusionCheckpoint {
 
 impl DiffusionCheckpoint {
     /// Returns the serializable checkpoint lineage.
+    #[must_use]
     pub const fn receipt(&self) -> &DiffusionCheckpointReceipt {
         &self.receipt
     }
 
     /// Returns exact little-endian finite `f32` state bytes.
+    #[must_use]
     pub fn state_bytes(&self) -> &[u8] {
         &self.state_le_bytes
     }
@@ -986,8 +1000,9 @@ impl DiffusionCheckpoint {
             Error::Invalid(format!("checkpoint receipt encoding failed: {error}"))
         })?;
         // The envelope stores the receipt length in 32 bits: a format property.
-        let receipt_len = u32::try_from(receipt.len())
-            .map_err(|_| Error::Invalid("checkpoint receipt length exceeds u32".to_owned()))?;
+        let receipt_len = u32::try_from(receipt.len()).map_err(|_out_of_range| {
+            Error::Invalid("checkpoint receipt length exceeds u32".to_owned())
+        })?;
         let capacity = CHECKPOINT_ENVELOPE_MAGIC
             .len()
             .checked_add(size_of::<u32>())
@@ -997,7 +1012,7 @@ impl DiffusionCheckpoint {
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(capacity)
-            .map_err(|_| Error::Allocation {
+            .map_err(|_refused| Error::Allocation {
                 what: "checkpoint envelope",
                 bytes: u64::try_from(capacity).unwrap_or(u64::MAX),
             })?;
@@ -1030,8 +1045,9 @@ impl DiffusionCheckpoint {
             bytes[length_offset + 2],
             bytes[length_offset + 3],
         ]);
-        let receipt_len = usize::try_from(receipt_len)
-            .map_err(|_| Error::Invalid("checkpoint receipt length exceeds usize".to_owned()))?;
+        let receipt_len = usize::try_from(receipt_len).map_err(|_out_of_range| {
+            Error::Invalid("checkpoint receipt length exceeds usize".to_owned())
+        })?;
         if receipt_len == 0 {
             return Err(Error::Invalid(
                 "checkpoint receipt length must be at least one byte".to_owned(),

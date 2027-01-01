@@ -199,8 +199,9 @@ impl WholeGenerationRequest {
                 "must contain at least one byte",
             ));
         }
-        let input_length = u64::try_from(input_bytes.len())
-            .map_err(|_| CoreError::invalid("whole generation input", "length exceeds u64"))?;
+        let input_length = u64::try_from(input_bytes.len()).map_err(|_out_of_range| {
+            CoreError::invalid("whole generation input", "length exceeds u64")
+        })?;
         if input_specification.byte_length != input_length {
             return Err(CoreError::invalid(
                 "whole generation input",
@@ -214,8 +215,10 @@ impl WholeGenerationRequest {
             ));
         }
         let input_content = Digest::of_bytes("whole-generation-input-content-v1", &input_bytes);
-        let maximum_output_bytes_u64 = u64::try_from(maximum_output_bytes)
-            .map_err(|_| CoreError::invalid("whole generation output bound", "exceeds u64"))?;
+        let maximum_output_bytes_u64 =
+            u64::try_from(maximum_output_bytes).map_err(|_out_of_range| {
+                CoreError::invalid("whole generation output bound", "exceeds u64")
+            })?;
         let identity = Digest::of_serializable(
             identity_domain,
             &WholeGenerationRequestIdentity {
@@ -237,36 +240,43 @@ impl WholeGenerationRequest {
     }
 
     /// Returns the exact request identity.
+    #[must_use]
     pub const fn identity(&self) -> &Digest {
         &self.identity
     }
 
     /// Returns the exact input buffer contract.
+    #[must_use]
     pub const fn input_specification(&self) -> &BufferSpec {
         &self.input_specification
     }
 
     /// Returns the exact owned input bytes.
+    #[must_use]
     pub fn input_bytes(&self) -> &[u8] {
         &self.input_bytes
     }
 
     /// Returns the input content identity.
+    #[must_use]
     pub const fn input_content_identity(&self) -> &Digest {
         &self.input_content
     }
 
     /// Returns the selected generation authority and validated plan.
+    #[must_use]
     pub const fn generation_plan(&self) -> &WholeGenerationPlan {
         &self.generation_plan
     }
 
     /// Returns the exact generation-plan identity.
+    #[must_use]
     pub const fn generation_plan_identity(&self) -> &Digest {
         &self.generation_plan_identity
     }
 
     /// Returns the caller-selected maximum output bytes.
+    #[must_use]
     pub const fn maximum_output_bytes(&self) -> usize {
         self.maximum_output_bytes
     }
@@ -359,8 +369,9 @@ impl WholeGenerationOutput {
             ));
         }
         let output_identity = Digest::of_bytes("whole-generation-output-v1", &bytes);
-        let byte_length = u64::try_from(bytes.len())
-            .map_err(|_| CoreError::invalid("whole generation output", "length exceeds u64"))?;
+        let byte_length = u64::try_from(bytes.len()).map_err(|_out_of_range| {
+            CoreError::invalid("whole generation output", "length exceeds u64")
+        })?;
         let specification = BufferSpec::new(output_identity.clone(), byte_length, media_type)?;
         let receipt = WholeGenerationReceipt {
             request: request.identity.clone(),
@@ -380,21 +391,25 @@ impl WholeGenerationOutput {
     }
 
     /// Returns exact output metadata.
+    #[must_use]
     pub const fn specification(&self) -> &BufferSpec {
         &self.specification
     }
 
     /// Returns exact output bytes.
+    #[must_use]
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 
     /// Returns bounded opaque backend evidence.
+    #[must_use]
     pub fn evidence(&self) -> &[WholeGenerationEvidence] {
         &self.evidence
     }
 
     /// Returns the verified pre-commit receipt.
+    #[must_use]
     pub const fn receipt(&self) -> &WholeGenerationReceipt {
         &self.receipt
     }
@@ -534,7 +549,7 @@ mod tests {
         error::Error,
         fmt,
         sync::{
-            Arc, Mutex,
+            Arc, Mutex, PoisonError,
             atomic::{AtomicBool, Ordering},
         },
     };
@@ -733,14 +748,14 @@ mod tests {
             mut self,
             durability: DurabilityReceipt,
         ) -> Result<WholeGenerationCommitReceipt, Self::Error> {
-            *self.state.lock().unwrap() = FakeState::Committed;
+            *self.state.lock().unwrap_or_else(PoisonError::into_inner) = FakeState::Committed;
             let receipt = WholeGenerationCommitReceipt::confirmed(&self.output, &durability);
             self.state = Arc::new(Mutex::new(FakeState::Committed));
             Ok(receipt)
         }
 
         fn abort(mut self) -> Result<(), Self::Error> {
-            *self.state.lock().unwrap() = FakeState::Aborted;
+            *self.state.lock().unwrap_or_else(PoisonError::into_inner) = FakeState::Aborted;
             self.state = Arc::new(Mutex::new(FakeState::Aborted));
             Ok(())
         }
@@ -786,7 +801,7 @@ mod tests {
                 b"ok".to_vec(),
                 Vec::new(),
             )
-            .unwrap();
+            .map_err(|_error| FakeError(WholeGenerationFailure::Protocol))?;
             Ok(FakePending {
                 output,
                 state: Arc::clone(&self.state),

@@ -352,7 +352,7 @@ impl ImageExecutionReceiptV3 {
             .schedule
             .as_ref()
             .map_or(0, crate::DiffusionSchedule::steps);
-        let completed = usize::try_from(self.completed_steps).map_err(|_| {
+        let completed = usize::try_from(self.completed_steps).map_err(|_out_of_range| {
             CoreError::invalid("image execution receipt v2", "step count exceeds usize")
         })?;
         self.validate_collections(plan, completed, step_count)?;

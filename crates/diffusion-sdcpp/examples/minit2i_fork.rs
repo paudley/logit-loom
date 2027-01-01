@@ -37,11 +37,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = SdcppOptions::new(backend.clone(), backend, threads)?;
     let mut runtime = Sdcpp::load(library, &artifacts, options)?;
     let request = ImageRequest::linear_euler(prompt, WIDTH, HEIGHT, SEED, CFG_SCALE, STEPS)?;
+    run(&mut runtime, &request, &output_directory)
+}
+
+/// Captures a baseline, replays it, and replays it with one intervention.
+fn run(
+    runtime: &mut Sdcpp,
+    request: &ImageRequest,
+    output_directory: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
     let backend_identity = runtime.native_receipt().identity.clone();
 
     let mut capture =
         ForkProgram::capture(FORK_STEP, backend_identity.clone(), NoopProgram::default())?;
-    let baseline = runtime.generate(&request, &mut capture)?;
+    let baseline = runtime.generate(request, &mut capture)?;
     let checkpoint_captured = capture.applied();
     let checkpoint = capture
         .take_checkpoint()
@@ -52,7 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         backend_identity.clone(),
         NoopProgram::default(),
     )?;
-    let replay_output = runtime.generate(&request, &mut replay)?;
+    let replay_output = runtime.generate(request, &mut replay)?;
 
     let intervention_identity =
         Digest::of_bytes("minit2i-fork-intervention-v1", b"channel-0-plus-0.10");
@@ -72,16 +81,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
     )?;
     let mut branch = ForkProgram::replay(checkpoint.clone(), backend_identity, pipeline_program)?;
-    let branch_output = runtime.generate(&request, &mut branch)?;
+    let branch_output = runtime.generate(request, &mut branch)?;
     let intervention = branch
         .delegate()
         .pipeline_receipt()
         .ok_or("intervention pipeline was not initialized")?
         .clone();
 
-    support::write_ppm(&output_directory, "baseline.ppm", &baseline)?;
-    support::write_ppm(&output_directory, "replay.ppm", &replay_output)?;
-    support::write_ppm(&output_directory, "branch.ppm", &branch_output)?;
+    support::write_ppm(output_directory, "baseline.ppm", &baseline)?;
+    support::write_ppm(output_directory, "replay.ppm", &replay_output)?;
+    support::write_ppm(output_directory, "branch.ppm", &branch_output)?;
 
     let checks = ForkChecks {
         checkpoint_captured: checkpoint_captured.into(),
@@ -128,7 +137,7 @@ fn next_utf8(
 ) -> Result<String, Box<dyn std::error::Error>> {
     next(arguments)?
         .into_string()
-        .map_err(|_| format!("{label} must be valid UTF-8").into())
+        .map_err(|_not_utf8| format!("{label} must be valid UTF-8").into())
 }
 
 fn usage() -> &'static str {

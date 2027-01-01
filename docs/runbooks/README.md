@@ -27,7 +27,7 @@ lifecycle actions define the mechanically testable result.
 
 Every runbook requires:
 
-- the repository's pinned Rust toolchain;
+- the nightly Rust toolchain that `rust-toolchain.toml` selects;
 - exact local model artifacts supplied by the caller;
 - an explicitly selected accelerator backend;
 - accelerator placement accepted by the native runtime; and

@@ -20,6 +20,7 @@ use crate::{
 /// Every stage-produced serializable value and the native representation of an
 /// opaque stage-produced value use this domain so materialization can be
 /// checked without interpreting the value.
+#[must_use]
 pub fn image_program_value_content(bytes: &[u8]) -> Digest {
     Digest::of_bytes("image-program-value-content-v1", bytes)
 }
@@ -48,6 +49,7 @@ pub enum ImagePngColorV1 {
 
 impl ImagePngColorV1 {
     /// Returns the exact decoded channel count.
+    #[must_use]
     pub const fn channels(self) -> u32 {
         match self {
             Self::Rgb8 => 3,
@@ -319,11 +321,13 @@ pub struct ImageProgramNativeStageV1 {
 
 impl ImageProgramNativeStageV1 {
     /// Returns the exact guidance scale.
+    #[must_use]
     pub fn guidance_scale(&self) -> f32 {
         f32::from_bits(self.guidance_scale_bits)
     }
 
     /// Returns the exact source-image strength.
+    #[must_use]
     pub fn strength(&self) -> f32 {
         f32::from_bits(self.strength_bits)
     }
@@ -370,21 +374,7 @@ impl ImageProgramNativeStageV1 {
         if let Some(schedule) = &self.schedule {
             schedule.validate()?;
         }
-        for lora in &self.loras {
-            if !matches!(
-                value_spec(values, lora.value)?,
-                ImageProgramValueSpecV1::Opaque {
-                    opaque_kind: ImageOpaqueValueKindV1::LoraArtifact,
-                    ..
-                }
-            ) {
-                return Err(CoreError::invalid(
-                    "image program LoRA",
-                    "must reference an opaque LoRA artifact value",
-                ));
-            }
-            lora.scales.validate_for(step_count)?;
-        }
+        self.validate_loras(values, step_count)?;
         self.validate_checkpoint_restore_binding()?;
         if !self.operation.uses_diffusion()
             && (!self.loras.is_empty()
@@ -421,6 +411,29 @@ impl ImageProgramNativeStageV1 {
         }
         self.validate_outputs(values)?;
         self.validate_checkpoint_compatibility(values)
+    }
+
+    fn validate_loras(
+        &self,
+        values: &[ImageProgramValueV1],
+        step_count: usize,
+    ) -> Result<(), CoreError> {
+        for lora in &self.loras {
+            if !matches!(
+                value_spec(values, lora.value)?,
+                ImageProgramValueSpecV1::Opaque {
+                    opaque_kind: ImageOpaqueValueKindV1::LoraArtifact,
+                    ..
+                }
+            ) {
+                return Err(CoreError::invalid(
+                    "image program LoRA",
+                    "must reference an opaque LoRA artifact value",
+                ));
+            }
+            lora.scales.validate_for(step_count)?;
+        }
+        Ok(())
     }
 
     fn validate_snapshot_order(&self) -> Result<(), CoreError> {
@@ -585,7 +598,7 @@ impl ImageProgramNativeStageV1 {
             if observation.kind != ObservationKind::Snapshot {
                 continue;
             }
-            let observation = u16::try_from(index).map_err(|_| {
+            let observation = u16::try_from(index).map_err(|_out_of_range| {
                 CoreError::invalid("image program observation output", "index exceeds u16")
             })?;
             let Some(output) = self.outputs.get(cursor) else {
@@ -680,11 +693,13 @@ pub enum ImageProgramStageOperationV1 {
 
 impl ImageProgramStageOperationV1 {
     /// Returns logical values consumed by this operation in canonical order.
+    #[must_use]
     pub fn referenced_values(&self) -> Vec<u16> {
         self.references()
     }
 
     /// Returns logical values produced by this operation in canonical order.
+    #[must_use]
     pub fn produced_values(&self) -> Vec<u16> {
         self.outputs()
     }
@@ -1662,12 +1677,15 @@ fn release_live_value(
         .ok_or_else(|| CoreError::invalid("image program liveness", "byte count underflowed"))?;
     live[value] = false;
     releases.push(ImageProgramReleaseV1 {
-        value: u16::try_from(value)
-            .map_err(|_| CoreError::invalid("image program liveness", "value exceeds u16"))?,
+        value: u16::try_from(value).map_err(|_out_of_range| {
+            CoreError::invalid("image program liveness", "value exceeds u16")
+        })?,
         after_stage: after_stage
             .map(u16::try_from)
             .transpose()
-            .map_err(|_| CoreError::invalid("image program liveness", "stage exceeds u16"))?,
+            .map_err(|_out_of_range| {
+                CoreError::invalid("image program liveness", "stage exceeds u16")
+            })?,
     });
     Ok(())
 }

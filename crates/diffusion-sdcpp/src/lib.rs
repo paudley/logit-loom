@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 #![doc = include_str!("../README.md")]
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "this crate is the native stable-diffusion.cpp boundary and states a proof beside each block"
+)]
 
 mod application;
 mod contract;

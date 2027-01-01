@@ -480,7 +480,7 @@ impl ImageExecutionReceiptV2 {
             .schedule
             .as_ref()
             .map_or(0, crate::DiffusionSchedule::steps);
-        let completed = usize::try_from(self.completed_steps).map_err(|_| {
+        let completed = usize::try_from(self.completed_steps).map_err(|_out_of_range| {
             CoreError::invalid("image execution receipt v2", "step count exceeds usize")
         })?;
         self.validate_collections(plan, completed, step_count)?;
@@ -673,7 +673,7 @@ pub fn mask_blend_rgb8(
             let base = u16::from(base[offset + channel]);
             let overlay = u16::from(overlay[offset + channel]);
             let value = base * (255 - mask) + overlay * mask + 127;
-            pixel[channel] = u8::try_from(value / 255).map_err(|_| {
+            pixel[channel] = u8::try_from(value / 255).map_err(|_out_of_range| {
                 CoreError::invalid("RGB8 mask blend", "channel arithmetic overflowed")
             })?;
         }

@@ -6,6 +6,12 @@
 //! contract reads its recorded text and writes the same bytes again. The
 //! values exercise the encoding and need not pass a contract's validation.
 
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed case names its contract and its recorded text"
+)]
+
 use logit_loom_diffusion as contracts;
 use logit_loom_diffusion::Digest;
 use serde::{Serialize, de::DeserializeOwned};

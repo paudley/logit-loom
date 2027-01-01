@@ -2,6 +2,14 @@
 
 //! Repository-local maintenance commands.
 
+#![forbid(unsafe_code)]
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::disallowed_methods,
+    reason = "this command prints its result and its errors for a person"
+)]
+
 mod acceptance;
 mod acquire;
 

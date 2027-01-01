@@ -38,7 +38,7 @@ token, semantic objective, or model outcome.
 
 ## Colour tokens
 
-- cat and ink: `#111214`
+- cat and ink: `rgb(17, 18, 20)`
 - paper: `#fffdf5`
 - feature: `#ffffff`
 - red stage: `#ea4335`

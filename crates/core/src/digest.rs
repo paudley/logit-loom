@@ -17,6 +17,7 @@ pub struct Digest(String);
 
 impl Digest {
     /// Hashes bytes under an explicit domain separator.
+    #[must_use]
     pub fn of_bytes(domain: &str, bytes: &[u8]) -> Self {
         let mut hasher = blake3::Hasher::new();
         hasher.update(b"logit-loom\0");
@@ -47,6 +48,7 @@ impl Digest {
     }
 
     /// Returns the lowercase hexadecimal representation.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }

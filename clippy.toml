@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+too-many-lines-threshold = 80
+disallowed-methods = [
+  { path = "std::io::stdout", reason = "stdout is written through the console" },
+  { path = "std::io::stderr", reason = "stderr belongs to the console" },
+  { path = "log::set_logger", reason = "the console is the process logger", allow-invalid = true },
+  { path = "tracing_subscriber::fmt::fmt", reason = "the console renders events", allow-invalid = true },
+  { path = "tracing_subscriber::fmt::init", reason = "the console renders events", allow-invalid = true },
+  { path = "tracing_subscriber::fmt::try_init", reason = "the console renders events", allow-invalid = true },
+  { path = "tracing_subscriber::fmt::layer", reason = "the console renders events", allow-invalid = true },
+]

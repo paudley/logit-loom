@@ -2,6 +2,8 @@
 
 //! Builds, validates, serializes, and identifies a generation plan.
 
+#![expect(clippy::print_stdout, reason = "this example prints its result")]
+
 use logit_loom_core::{GenerationPlan, SamplingPlan};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -40,6 +40,7 @@ pub enum SpeculationActivationPolicyV1 {
 
 impl SpeculationActivationPolicyV1 {
     /// Returns the selected target-program identity.
+    #[must_use]
     pub const fn target_program(&self) -> Option<&Digest> {
         match self {
             Self::None => None,
@@ -49,6 +50,7 @@ impl SpeculationActivationPolicyV1 {
     }
 
     /// Returns the independently selected draft-program identity.
+    #[must_use]
     pub const fn draft_program(&self) -> Option<&Digest> {
         match self {
             Self::SeparateDraftProgram { draft_program, .. } => Some(draft_program),
@@ -239,7 +241,7 @@ impl SpeculationBoundaryReceiptV1 {
         accepted: u32,
         telemetry: Vec<SpeculationTelemetryResolutionV1>,
     ) -> Result<Self, CoreError> {
-        let proposed = u32::try_from(proposed_tokens.len()).map_err(|_| {
+        let proposed = u32::try_from(proposed_tokens.len()).map_err(|_out_of_range| {
             CoreError::invalid("speculation boundary", "proposal length exceeds u32")
         })?;
         if proposed > plan.maximum_draft_tokens || accepted > proposed {
@@ -346,7 +348,7 @@ impl SpeculationReceiptV1 {
         let mut accepted = 0_u64;
         let mut rejected = 0_u64;
         for (index, boundary) in boundaries.iter().enumerate() {
-            let expected = u64::try_from(index).map_err(|_| {
+            let expected = u64::try_from(index).map_err(|_out_of_range| {
                 CoreError::invalid("speculation receipt", "boundary index exceeds u64")
             })?;
             if boundary.boundary != expected || boundary.plan != plan_identity {

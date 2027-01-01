@@ -12,7 +12,10 @@
 
 // The shared support module also carries fork-report helpers used by the
 // fork examples; this probe only needs the argument and JSON helpers.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "each example uses a part of the shared support module"
+)]
 mod support;
 
 use logit_loom_diffusion_sdcpp::{
@@ -179,14 +182,21 @@ fn clamp_u8(value: f64) -> u8 {
     } else {
         let clamped = value.round();
         // Bounded by the checks above.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the value is clamped to the range of a byte"
+        )]
         {
             clamped as u8
         }
     }
 }
 
-#[allow(clippy::cast_precision_loss)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "image statistics tolerate the rounding of a pixel count"
+)]
 fn stats(bytes: &[u8], width: u32, height: u32) -> RunStats {
     let width = usize::try_from(width).unwrap_or(0);
     let height = usize::try_from(height).unwrap_or(0);
@@ -280,7 +290,7 @@ fn next_utf8(
 ) -> Result<String, Box<dyn std::error::Error>> {
     next(arguments)?
         .into_string()
-        .map_err(|_| format!("{label} must be valid UTF-8").into())
+        .map_err(|_not_utf8| format!("{label} must be valid UTF-8").into())
 }
 
 fn usage() -> &'static str {

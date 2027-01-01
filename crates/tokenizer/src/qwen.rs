@@ -32,6 +32,9 @@ const ADAPTER_REVISION: &str = "qwen-ranked-bpe-v1";
 const TOKENIZERS_REVISION_V2: &str = "tokenizers-0.23.2";
 const ADAPTER_REVISION_V2: &str = "qwen-ranked-bpe-v2";
 
+/// Merge state, byte-level input and merged output of one split.
+type SplitScratch = (BpeScratch, Vec<TokenSpan>, Vec<TokenSpan>);
+
 /// Exact Qwen regex/pretokenizer family accepted by the adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -144,45 +147,15 @@ impl QwenRankedBpe {
             .collect::<BTreeMap<_, _>>();
         let merges = parse_merges(&document, &vocabulary)?;
         let kernel = RankedBpe::new(merges)?;
-        let tokenizer = Digest::of_bytes("qwen-tokenizer-json-artifact-v1", tokenizer_json);
-        let vocabulary_identity =
-            Digest::of_serializable("qwen-tokenizer-vocabulary-v1", &canonical_vocabulary)
-                .map_err(|error| TokenizationError::Identity(error.to_string()))?;
-        let normalizer =
-            component_identity("qwen-tokenizer-normalizer-v1", document.get("normalizer"))?;
-        let pretokenizer_identity = component_identity(
-            "qwen-tokenizer-pretokenizer-v1",
-            document.get("pre_tokenizer"),
+        let boundaries = config.boundaries;
+        let identity_v2 = split_identity(
+            config,
+            tokenizer_json,
+            &document,
+            kind,
+            &canonical_vocabulary,
+            &kernel,
         )?;
-        let added_tokens = component_identity(
-            "qwen-tokenizer-added-tokens-v1",
-            document.get("added_tokens"),
-        )?;
-        let special_tokens = special_token_identity(&document)?;
-        let (unicode, implementation) = contract_identities(kind, &kernel)?;
-        let policy_schema = Digest::of_serializable(
-            "qwen-tokenizer-policy-schema-v1",
-            &(
-                config.boundaries,
-                BoundaryTokenPolicy::None,
-                SourceSpecialTokenPolicy::OrdinaryText,
-                OffsetPolicy::Include,
-            ),
-        )
-        .map_err(|error| TokenizationError::Identity(error.to_string()))?;
-        let identity_v2 = TokenizationIdentityV2 {
-            model: config.model,
-            tokenizer,
-            vocabulary: vocabulary_identity,
-            merges: kernel.merges_identity().clone(),
-            normalizer,
-            pretokenizer: pretokenizer_identity,
-            unicode,
-            added_tokens,
-            special_tokens,
-            implementation,
-            policy_schema,
-        };
         let identity = identity_v2.legacy_v1()?;
         let mut ordinary_added = if kind == QwenDocumentKind::Qwen4 {
             qwen4_ordinary_added(&document)?
@@ -197,7 +170,7 @@ impl QwenRankedBpe {
             pipeline,
             ordinary_added,
             vocabulary: vocabulary.into_iter().collect(),
-            boundaries: config.boundaries,
+            boundaries,
             kernel,
         })
     }
@@ -212,6 +185,80 @@ impl QwenRankedBpe {
     #[must_use]
     pub const fn document_kind(&self) -> QwenDocumentKind {
         self.kind
+    }
+
+    fn pipeline_token(
+        &self,
+        token: TokenId,
+        offsets: (usize, usize),
+    ) -> Result<Token, tokenizers::Error> {
+        let id = u32::try_from(token.get())
+            .map_err(|_out_of_range| -> tokenizers::Error { "negative Qwen token ID".into() })?;
+        let value = self
+            .pipeline
+            .id_to_token(id)
+            .ok_or_else(|| -> tokenizers::Error {
+                format!("Qwen token ID {id} is absent").into()
+            })?;
+        Ok(Token::new(id, value, offsets))
+    }
+
+    fn split_tokens(
+        &self,
+        split: &str,
+        scratch: &mut SplitScratch,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<Token>, tokenizers::Error> {
+        let (bpe, initial, merged) = scratch;
+        if self.kind.ignore_merges()
+            && let Some(&token) = self.vocabulary.get(split)
+        {
+            // `ignore_merges`: a pre-token that is a vocabulary entry is
+            // emitted whole, exactly as the Hugging Face BPE model does.
+            return Ok(vec![self.pipeline_token(token, (0, split.len()))?]);
+        }
+        initial.clear();
+        for (start, character) in split.char_indices() {
+            let end = start + character.len_utf8();
+            let token = self
+                .vocabulary
+                .get(character.encode_utf8(&mut [0_u8; 4]))
+                .copied()
+                .ok_or_else(|| -> tokenizers::Error {
+                    format!("Qwen byte root {character:?} is absent").into()
+                })?;
+            initial.push(TokenSpan {
+                token,
+                start: u32::try_from(start).map_err(|_out_of_range| -> tokenizers::Error {
+                    "Qwen split offset exceeds u32".into()
+                })?,
+                end: u32::try_from(end).map_err(|_out_of_range| -> tokenizers::Error {
+                    "Qwen split offset exceeds u32".into()
+                })?,
+            });
+        }
+        if initial.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sink = VecTokenSink::new(merged, initial.len())
+            .map_err(|error| -> tokenizers::Error { Box::new(error) })?;
+        self.kernel
+            .merge_to_sink(initial, OffsetPolicy::Include, bpe, &mut sink, cancellation)
+            .map_err(|error| -> tokenizers::Error { Box::new(error) })?;
+        sink.output()
+            .iter()
+            .map(|span| {
+                let start =
+                    usize::try_from(span.start).map_err(|_out_of_range| -> tokenizers::Error {
+                        "Qwen token start exceeds usize".into()
+                    })?;
+                let end =
+                    usize::try_from(span.end).map_err(|_out_of_range| -> tokenizers::Error {
+                        "Qwen token end exceeds usize".into()
+                    })?;
+                self.pipeline_token(span.token, (start, end))
+            })
+            .collect()
     }
 
     fn encoding(
@@ -240,76 +287,8 @@ impl QwenRankedBpe {
                 .map_err(|error| -> tokenizers::Error { Box::new(error) })?;
             let mut scratch = scratch
                 .lock()
-                .map_err(|_| -> tokenizers::Error { "Qwen BPE scratch poisoned".into() })?;
-            let (bpe, initial, merged) = &mut *scratch;
-            if self.kind.ignore_merges()
-                && let Some(&token) = self.vocabulary.get(normalized.get())
-            {
-                // `ignore_merges`: a pre-token that is a vocabulary entry is
-                // emitted whole, exactly as the Hugging Face BPE model does.
-                let id = u32::try_from(token.get())
-                    .map_err(|_| -> tokenizers::Error { "negative Qwen token ID".into() })?;
-                let value = self
-                    .pipeline
-                    .id_to_token(id)
-                    .ok_or_else(|| -> tokenizers::Error {
-                        format!("Qwen token ID {id} is absent").into()
-                    })?;
-                return Ok(vec![Token::new(id, value, (0, normalized.get().len()))]);
-            }
-            initial.clear();
-            for (start, character) in normalized.get().char_indices() {
-                let end = start + character.len_utf8();
-                let token = self
-                    .vocabulary
-                    .get(character.encode_utf8(&mut [0_u8; 4]))
-                    .copied()
-                    .ok_or_else(|| -> tokenizers::Error {
-                        format!("Qwen byte root {character:?} is absent").into()
-                    })?;
-                initial.push(TokenSpan {
-                    token,
-                    start: u32::try_from(start).map_err(|_| -> tokenizers::Error {
-                        "Qwen split offset exceeds u32".into()
-                    })?,
-                    end: u32::try_from(end).map_err(|_| -> tokenizers::Error {
-                        "Qwen split offset exceeds u32".into()
-                    })?,
-                });
-            }
-            if initial.is_empty() {
-                return Ok(Vec::new());
-            }
-            let mut sink = VecTokenSink::new(merged, initial.len())
-                .map_err(|error| -> tokenizers::Error { Box::new(error) })?;
-            self.kernel
-                .merge_to_sink(initial, OffsetPolicy::Include, bpe, &mut sink, cancellation)
-                .map_err(|error| -> tokenizers::Error { Box::new(error) })?;
-            sink.output()
-                .iter()
-                .map(|span| {
-                    let id = u32::try_from(span.token.get())
-                        .map_err(|_| -> tokenizers::Error { "negative Qwen token ID".into() })?;
-                    let value =
-                        self.pipeline
-                            .id_to_token(id)
-                            .ok_or_else(|| -> tokenizers::Error {
-                                format!("Qwen token ID {id} is absent").into()
-                            })?;
-                    Ok(Token::new(
-                        id,
-                        value,
-                        (
-                            usize::try_from(span.start).map_err(|_| -> tokenizers::Error {
-                                "Qwen token start exceeds usize".into()
-                            })?,
-                            usize::try_from(span.end).map_err(|_| -> tokenizers::Error {
-                                "Qwen token end exceeds usize".into()
-                            })?,
-                        ),
-                    ))
-                })
-                .collect()
+                .map_err(|_poisoned| -> tokenizers::Error { "Qwen BPE scratch poisoned".into() })?;
+            self.split_tokens(normalized.get(), &mut scratch, cancellation)
         });
         if let Err(error) = tokenization {
             if cancellation.is_requested() {
@@ -337,10 +316,11 @@ impl QwenRankedBpe {
                 limit: MAX_TOKENS_PER_ROW,
             });
         }
-        let source_end = u32::try_from(source.len()).map_err(|_| TokenizationError::Bound {
-            field: "source bytes",
-            limit: MAX_ROW_BYTES,
-        })?;
+        let source_end =
+            u32::try_from(source.len()).map_err(|_out_of_range| TokenizationError::Bound {
+                field: "source bytes",
+                limit: MAX_ROW_BYTES,
+            })?;
         let beginning = match policy.boundary_tokens {
             BoundaryTokenPolicy::Beginning | BoundaryTokenPolicy::Both => {
                 Some(self.boundaries.beginning.ok_or_else(|| {
@@ -365,16 +345,15 @@ impl QwenRankedBpe {
         }
         for (&id, &(start, end)) in encoding.get_ids().iter().zip(encoding.get_offsets()) {
             cancellation.check()?;
-            let token =
-                TokenId::new(i32::try_from(id).map_err(|_| {
-                    TokenizationError::Invalid("Qwen token ID exceeds i32".to_owned())
-                })?)
-                .map_err(|error| TokenizationError::Invalid(error.to_string()))?;
-            let start = u32::try_from(start).map_err(|_| TokenizationError::Bound {
+            let token = TokenId::new(i32::try_from(id).map_err(|_out_of_range| {
+                TokenizationError::Invalid("Qwen token ID exceeds i32".to_owned())
+            })?)
+            .map_err(|error| TokenizationError::Invalid(error.to_string()))?;
+            let start = u32::try_from(start).map_err(|_out_of_range| TokenizationError::Bound {
                 field: "Qwen source offset",
                 limit: MAX_ROW_BYTES,
             })?;
-            let end = u32::try_from(end).map_err(|_| TokenizationError::Bound {
+            let end = u32::try_from(end).map_err(|_out_of_range| TokenizationError::Bound {
                 field: "Qwen source offset",
                 limit: MAX_ROW_BYTES,
             })?;
@@ -533,6 +512,55 @@ fn contract_identities(
     ))
 }
 
+fn split_identity(
+    config: QwenTokenizerConfig,
+    tokenizer_json: &[u8],
+    document: &Value,
+    kind: QwenDocumentKind,
+    canonical_vocabulary: &BTreeMap<String, i32>,
+    kernel: &RankedBpe,
+) -> Result<TokenizationIdentityV2, TokenizationError> {
+    let tokenizer = Digest::of_bytes("qwen-tokenizer-json-artifact-v1", tokenizer_json);
+    let vocabulary_identity =
+        Digest::of_serializable("qwen-tokenizer-vocabulary-v1", canonical_vocabulary)
+            .map_err(|error| TokenizationError::Identity(error.to_string()))?;
+    let normalizer =
+        component_identity("qwen-tokenizer-normalizer-v1", document.get("normalizer"))?;
+    let pretokenizer_identity = component_identity(
+        "qwen-tokenizer-pretokenizer-v1",
+        document.get("pre_tokenizer"),
+    )?;
+    let added_tokens = component_identity(
+        "qwen-tokenizer-added-tokens-v1",
+        document.get("added_tokens"),
+    )?;
+    let special_tokens = special_token_identity(document)?;
+    let (unicode, implementation) = contract_identities(kind, kernel)?;
+    let policy_schema = Digest::of_serializable(
+        "qwen-tokenizer-policy-schema-v1",
+        &(
+            config.boundaries,
+            BoundaryTokenPolicy::None,
+            SourceSpecialTokenPolicy::OrdinaryText,
+            OffsetPolicy::Include,
+        ),
+    )
+    .map_err(|error| TokenizationError::Identity(error.to_string()))?;
+    Ok(TokenizationIdentityV2 {
+        model: config.model,
+        tokenizer,
+        vocabulary: vocabulary_identity,
+        merges: kernel.merges_identity().clone(),
+        normalizer,
+        pretokenizer: pretokenizer_identity,
+        unicode,
+        added_tokens,
+        special_tokens,
+        implementation,
+        policy_schema,
+    })
+}
+
 fn validate_qwen_document(document: &Value) -> Result<QwenDocumentKind, TokenizationError> {
     if document.get("version").and_then(Value::as_str) != Some("1.0")
         || document
@@ -650,8 +678,9 @@ fn validate_boundaries(
         .into_iter()
         .flatten()
     {
-        let id = u32::try_from(boundary.get())
-            .map_err(|_| TokenizationError::Invalid("negative boundary token".to_owned()))?;
+        let id = u32::try_from(boundary.get()).map_err(|_out_of_range| {
+            TokenizationError::Invalid("negative boundary token".to_owned())
+        })?;
         if tokenizer.id_to_token(id).is_none() {
             return Err(TokenizationError::Invalid(
                 "configured boundary token is absent from the tokenizer".to_owned(),
@@ -744,7 +773,7 @@ fn parse_merges(
                 merged: *vocabulary.get(&merged).ok_or_else(|| {
                     TokenizationError::Invalid("Qwen merged token is absent".to_owned())
                 })?,
-                rank: u32::try_from(rank).map_err(|_| TokenizationError::Bound {
+                rank: u32::try_from(rank).map_err(|_out_of_range| TokenizationError::Bound {
                     field: "Qwen merge rank",
                     limit: MAX_TOKENS_PER_ROW,
                 })?,

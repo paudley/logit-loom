@@ -2,6 +2,12 @@
 
 //! Runs one target-authoritative MTP experiment with a caller-supplied model.
 
+#![expect(
+    clippy::print_stderr,
+    clippy::disallowed_methods,
+    reason = "this example prints its result"
+)]
+
 use std::io::{self, Write as _};
 
 use logit_loom::{
@@ -22,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .next()
         .ok_or("usage: speculative_mtp MTP_MODEL.gguf PROMPT")?
         .into_string()
-        .map_err(|_| "prompt must be valid UTF-8")?;
+        .map_err(|_not_utf8| "prompt must be valid UTF-8")?;
     if arguments.next().is_some() {
         return Err("usage: speculative_mtp MTP_MODEL.gguf PROMPT".into());
     }

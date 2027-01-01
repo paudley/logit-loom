@@ -122,7 +122,7 @@ impl StableScatter {
         }
         let mut input_to_execution = vec![u32::MAX; execution_to_input.len()];
         for (execution, input) in execution_to_input.iter().copied().enumerate() {
-            let input = usize::try_from(input).map_err(|_| {
+            let input = usize::try_from(input).map_err(|_out_of_range| {
                 TokenizationError::Invalid("scatter index exceeds usize".to_owned())
             })?;
             let Some(slot) = input_to_execution.get_mut(input) else {
@@ -135,7 +135,7 @@ impl StableScatter {
                     "scatter contains a duplicate row".to_owned(),
                 ));
             }
-            *slot = u32::try_from(execution).map_err(|_| {
+            *slot = u32::try_from(execution).map_err(|_out_of_range| {
                 TokenizationError::Invalid("scatter execution index overflowed".to_owned())
             })?;
         }
@@ -189,7 +189,7 @@ pub fn plan_length_buckets(
     limits.validate()?;
     if rows.is_empty()
         || rows.len()
-            > usize::try_from(limits.maximum_rows).map_err(|_| {
+            > usize::try_from(limits.maximum_rows).map_err(|_out_of_range| {
                 TokenizationError::Invalid("maximum row count overflowed".to_owned())
             })?
     {
@@ -202,8 +202,9 @@ pub fn plan_length_buckets(
     let mut total_tokens = 0_u64;
     let mut grouped: BTreeMap<u64, Vec<BatchRow>> = BTreeMap::new();
     for row in rows {
-        let index = usize::try_from(row.index)
-            .map_err(|_| TokenizationError::Invalid("row index overflowed".to_owned()))?;
+        let index = usize::try_from(row.index).map_err(|_out_of_range| {
+            TokenizationError::Invalid("row index overflowed".to_owned())
+        })?;
         let Some(slot) = seen.get_mut(index) else {
             return Err(TokenizationError::Invalid(
                 "row index is outside the batch".to_owned(),
@@ -231,42 +232,51 @@ pub fn plan_length_buckets(
     let mut buckets = Vec::with_capacity(grouped.len());
     let mut execution_to_input = Vec::with_capacity(rows.len());
     for (bucket, mut values) in grouped {
-        values.sort_unstable_by_key(|row| (row.deadline_millis, row.index));
-        let maximum = values
-            .iter()
-            .map(|row| row.estimated_tokens)
-            .max()
-            .unwrap_or(0);
-        let estimated_tokens = values
-            .iter()
-            .try_fold(0_u64, |sum, row| sum.checked_add(row.estimated_tokens));
-        let Some(estimated_tokens) = estimated_tokens else {
-            return Err(TokenizationError::Invalid(
-                "bucket token sum overflowed".to_owned(),
-            ));
-        };
-        let padded = maximum
-            .checked_mul(u64::try_from(values.len()).map_err(|_| {
-                TokenizationError::Invalid("bucket row count overflowed".to_owned())
-            })?)
-            .ok_or_else(|| TokenizationError::Invalid("padding sum overflowed".to_owned()))?;
-        let bytes = values
-            .iter()
-            .try_fold(0_u64, |sum, row| sum.checked_add(row.bytes))
-            .ok_or_else(|| TokenizationError::Invalid("bucket bytes overflowed".to_owned()))?;
-        let row_indices: Vec<u32> = values.iter().map(|row| row.index).collect();
-        execution_to_input.extend(row_indices.iter().copied());
-        buckets.push(LengthBucket {
-            token_floor: bucket * u64::from(limits.bucket_width),
-            rows: row_indices,
-            bytes,
-            estimated_tokens,
-            padding_tokens: padded.saturating_sub(estimated_tokens),
-        });
+        let planned = length_bucket(bucket, &mut values, limits.bucket_width)?;
+        execution_to_input.extend(planned.rows.iter().copied());
+        buckets.push(planned);
     }
     Ok(BatchPlan {
         buckets,
         scatter: StableScatter::new(execution_to_input)?,
+    })
+}
+
+fn length_bucket(
+    bucket: u64,
+    values: &mut [BatchRow],
+    bucket_width: u32,
+) -> Result<LengthBucket, TokenizationError> {
+    values.sort_unstable_by_key(|row| (row.deadline_millis, row.index));
+    let maximum = values
+        .iter()
+        .map(|row| row.estimated_tokens)
+        .max()
+        .unwrap_or(0);
+    let estimated_tokens = values
+        .iter()
+        .try_fold(0_u64, |sum, row| sum.checked_add(row.estimated_tokens));
+    let Some(estimated_tokens) = estimated_tokens else {
+        return Err(TokenizationError::Invalid(
+            "bucket token sum overflowed".to_owned(),
+        ));
+    };
+    let padded = maximum
+        .checked_mul(u64::try_from(values.len()).map_err(|_out_of_range| {
+            TokenizationError::Invalid("bucket row count overflowed".to_owned())
+        })?)
+        .ok_or_else(|| TokenizationError::Invalid("padding sum overflowed".to_owned()))?;
+    let bytes = values
+        .iter()
+        .try_fold(0_u64, |sum, row| sum.checked_add(row.bytes))
+        .ok_or_else(|| TokenizationError::Invalid("bucket bytes overflowed".to_owned()))?;
+
+    Ok(LengthBucket {
+        token_floor: bucket * u64::from(bucket_width),
+        rows: values.iter().map(|row| row.index).collect(),
+        bytes,
+        estimated_tokens,
+        padding_tokens: padded.saturating_sub(estimated_tokens),
     })
 }
 

@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .next()
         .ok_or("usage: token_byte_microscope MODEL.gguf PROMPT")?
         .into_string()
-        .map_err(|_| "prompt must be valid UTF-8")?;
+        .map_err(|_not_utf8| "prompt must be valid UTF-8")?;
     if arguments.next().is_some() {
         return Err("usage: token_byte_microscope MODEL.gguf PROMPT".into());
     }
@@ -67,7 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Digest::of_bytes("runbook-observer-v1", b"token-byte-microscope"),
             move |token| {
                 let generation_index = u32::try_from(event_sink.borrow().len())
-                    .map_err(|_| ObserverError::new("token event count exceeds u32"))?;
+                    .map_err(|_out_of_range| ObserverError::new("token event count exceeds u32"))?;
                 event_sink.borrow_mut().push(TokenEvent {
                     generation_index,
                     causal_position: token.position,

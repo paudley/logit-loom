@@ -117,7 +117,7 @@ pub struct SessionOptions {
 impl Default for SessionOptions {
     fn default() -> Self {
         Self {
-            context_size: NonZeroU32::new(4_096).expect("nonzero constant"),
+            context_size: const { NonZeroU32::new(4_096).unwrap() },
             batch_size: 512,
             micro_batch_size: 512,
             threads: 4,
@@ -295,21 +295,25 @@ impl StateSnapshot {
     }
 
     /// Returns opaque native state bytes covered by the checkpoint receipt.
+    #[must_use]
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 
     /// Returns the exact causal tokens represented by the state.
+    #[must_use]
     pub fn tokens(&self) -> &[TokenId] {
         &self.tokens
     }
 
     /// Returns serializable, compatibility-bound checkpoint metadata.
+    #[must_use]
     pub const fn receipt(&self) -> &CheckpointReceipt {
         &self.receipt
     }
 
     /// Returns all caller-owned parts for application-defined persistence.
+    #[must_use]
     pub fn into_parts(self) -> (Vec<u8>, Vec<TokenId>, CheckpointReceipt) {
         (self.bytes, self.tokens, self.receipt)
     }
@@ -320,10 +324,12 @@ impl StateSnapshot {
                 "checkpoint state bytes must not be empty".to_owned(),
             ));
         }
-        let state_bytes = u64::try_from(self.bytes.len())
-            .map_err(|_| Error::Incompatible("checkpoint state size exceeds u64".to_owned()))?;
-        let token_count = u64::try_from(self.tokens.len())
-            .map_err(|_| Error::Incompatible("checkpoint token count exceeds u64".to_owned()))?;
+        let state_bytes = u64::try_from(self.bytes.len()).map_err(|_out_of_range| {
+            Error::Incompatible("checkpoint state size exceeds u64".to_owned())
+        })?;
+        let token_count = u64::try_from(self.tokens.len()).map_err(|_out_of_range| {
+            Error::Incompatible("checkpoint token count exceeds u64".to_owned())
+        })?;
         if self.receipt.state != Digest::of_bytes(STATE_BYTES_DOMAIN, &self.bytes)
             || self.receipt.state_bytes != state_bytes
             || self.receipt.token_history
@@ -489,36 +495,43 @@ impl<'model> Session<'model> {
     }
 
     /// Returns the context-allocation options.
+    #[must_use]
     pub const fn options(&self) -> SessionOptions {
         self.options
     }
 
     /// Returns the current causal position.
+    #[must_use]
     pub const fn position(&self) -> u64 {
         self.position
     }
 
     /// Returns exact admitted token history.
+    #[must_use]
     pub fn token_history(&self) -> &[TokenId] {
         &self.token_history
     }
 
     /// Returns whether no operation has left native state uncertain.
+    #[must_use]
     pub const fn is_healthy(&self) -> bool {
         self.poison_reason.is_none()
     }
 
     /// Returns the retained reason native state became uncertain, if any.
+    #[must_use]
     pub fn poison_reason(&self) -> Option<&str> {
         self.poison_reason.as_deref()
     }
 
     /// Returns the ordered session-scoped steering resources currently active.
+    #[must_use]
     pub fn active_steering(&self) -> &[SteeringKind] {
         &self.active_steering
     }
 
     /// Returns whether this session owns a transactional activation runtime.
+    #[must_use]
     pub const fn has_activation_runtime(&self) -> bool {
         self.activation.is_some()
     }
@@ -600,6 +613,32 @@ impl<'model> Session<'model> {
         self.prefill_with_monitor(tokens, clear_first, Some(monitor))
     }
 
+    fn prefill_start(
+        &self,
+        tokens: &[TokenId],
+        clear_first: bool,
+    ) -> Result<PrefillProgress, Error> {
+        let initial_position = if clear_first { 0 } else { self.position };
+        let requested_tokens = u64::try_from(tokens.len())
+            .map_err(|_out_of_range| Error::Invalid("prefill token count overflowed".to_owned()))?;
+        let final_position = initial_position
+            .checked_add(requested_tokens)
+            .ok_or_else(|| Error::Invalid("prefill position overflowed".to_owned()))?;
+        if final_position > u64::from(self.options.context_size.get()) {
+            return Err(Error::Invalid(format!(
+                "prefill would exceed context size {}",
+                self.options.context_size
+            )));
+        }
+        Ok(PrefillProgress {
+            initial_position,
+            requested_tokens,
+            admitted_tokens: 0,
+            admitted_chunks: 0,
+            position: initial_position,
+        })
+    }
+
     fn prefill_with_monitor(
         &mut self,
         tokens: &[TokenId],
@@ -613,25 +652,7 @@ impl<'model> Session<'model> {
             ));
         }
         self.model.validate_tokens(tokens)?;
-        let initial_position = if clear_first { 0 } else { self.position };
-        let requested_tokens = u64::try_from(tokens.len())
-            .map_err(|_| Error::Invalid("prefill token count overflowed".to_owned()))?;
-        let final_position = initial_position
-            .checked_add(requested_tokens)
-            .ok_or_else(|| Error::Invalid("prefill position overflowed".to_owned()))?;
-        if final_position > u64::from(self.options.context_size.get()) {
-            return Err(Error::Invalid(format!(
-                "prefill would exceed context size {}",
-                self.options.context_size
-            )));
-        }
-        let mut progress = PrefillProgress {
-            initial_position,
-            requested_tokens,
-            admitted_tokens: 0,
-            admitted_chunks: 0,
-            position: initial_position,
-        };
+        let mut progress = self.prefill_start(tokens, clear_first)?;
         if let Some(active) = monitor.as_deref_mut() {
             active.begin(progress)?;
         }
@@ -640,7 +661,7 @@ impl<'model> Session<'model> {
         }
 
         let chunk_limit = usize::try_from(self.options.batch_size)
-            .map_err(|_| Error::Invalid("batch size exceeds usize".to_owned()))?;
+            .map_err(|_out_of_range| Error::Invalid("batch size exceeds usize".to_owned()))?;
         let isolate_last = self
             .activation
             .as_ref()
@@ -674,16 +695,7 @@ impl<'model> Session<'model> {
                 isolate_last && end == tokens.len(),
                 ActivationTelemetryDispositionV1::Admitted,
             )?;
-            let chunk_tokens = u64::try_from(chunk.len())
-                .map_err(|_| Error::Invalid("prefill chunk size overflowed".to_owned()))?;
-            progress.admitted_tokens = progress
-                .admitted_tokens
-                .checked_add(chunk_tokens)
-                .ok_or_else(|| Error::Invalid("prefill token accounting overflowed".to_owned()))?;
-            progress.admitted_chunks = progress
-                .admitted_chunks
-                .checked_add(1)
-                .ok_or_else(|| Error::Invalid("prefill chunk accounting overflowed".to_owned()))?;
+            admit_chunk(&mut progress, chunk.len())?;
             progress.position = self.position;
             if let Some(active) = monitor.as_deref_mut()
                 && active.observe_chunk(progress)? == ControlFlow::Stop
@@ -809,6 +821,34 @@ impl<'model> Session<'model> {
         Ok(())
     }
 
+    fn ensure_context_capacity(&self) -> Result<(), Error> {
+        if self.position >= u64::from(self.options.context_size.get()) {
+            return Err(Error::Invalid(
+                "generation reached the configured context bound".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn admit_token(
+        &mut self,
+        token: TokenId,
+        sampler: &mut LlamaSampler,
+        pipeline: Option<&mut Pipeline>,
+    ) -> Result<(), Error> {
+        self.decode_tokens(
+            std::slice::from_ref(&token),
+            ActivationPhaseV1::Generation,
+            false,
+            ActivationTelemetryDispositionV1::Admitted,
+        )?;
+        sampler.accept(LlamaToken::new(token.get()));
+        if let Some(active) = pipeline {
+            active.accept(token)?;
+        }
+        Ok(())
+    }
+
     fn generate_inner(
         &mut self,
         plan: &GenerationPlan,
@@ -839,11 +879,7 @@ impl<'model> Session<'model> {
                 finish = GenerationFinish::ObserverStop;
                 break;
             }
-            if self.position >= u64::from(self.options.context_size.get()) {
-                return Err(Error::Invalid(
-                    "generation reached the configured context bound".to_owned(),
-                ));
-            }
+            self.ensure_context_capacity()?;
             let (token, distribution) =
                 self.sample_token(step, &mut sampler, pipeline.as_deref_mut(), measure)?;
             if self.model.is_end_of_generation(token) {
@@ -852,16 +888,7 @@ impl<'model> Session<'model> {
             }
 
             let piece = self.model.token_piece(token)?;
-            self.decode_tokens(
-                std::slice::from_ref(&token),
-                ActivationPhaseV1::Generation,
-                false,
-                ActivationTelemetryDispositionV1::Admitted,
-            )?;
-            sampler.accept(LlamaToken::new(token.get()));
-            if let Some(active) = pipeline.as_deref_mut() {
-                active.accept(token)?;
-            }
+            self.admit_token(token, &mut sampler, pipeline.as_deref_mut())?;
             output_tokens.push(token);
             output_bytes.extend_from_slice(&piece);
             extend_stop_window(plan, &mut stop_window, &piece);
@@ -879,35 +906,28 @@ impl<'model> Session<'model> {
                 finish = GenerationFinish::ObserverStop;
                 break;
             }
-            if let Some(index) = matching_stop(&plan.stops, &stop_window) {
-                let index = u32::try_from(index)
-                    .map_err(|_| Error::Invalid("stop sequence index overflowed".to_owned()))?;
-                finish = GenerationFinish::StopSequence { index };
+            if let Some(stopped) = stop_sequence_finish(plan, &stop_window)? {
+                finish = stopped;
                 break;
             }
         }
 
-        let transform_receipt = pipeline
-            .as_deref()
-            .map(|active| active.receipt().digest())
-            .transpose()?;
-        let observer_receipts = observers
-            .as_deref()
-            .map_or_else(Vec::new, ObserverSet::receipts)
-            .into_iter()
-            .map(|receipt| receipt.digest())
-            .collect::<Result<Vec<_>, _>>()?;
         let receipt = GenerationReceipt {
             plan: plan_identity,
             initial_position,
-            admitted_tokens: u32::try_from(output_tokens.len())
-                .map_err(|_| Error::Invalid("generated token accounting overflowed".to_owned()))?,
-            admitted_bytes: u64::try_from(output_bytes.len())
-                .map_err(|_| Error::Invalid("generated byte accounting overflowed".to_owned()))?,
+            admitted_tokens: u32::try_from(output_tokens.len()).map_err(|_out_of_range| {
+                Error::Invalid("generated token accounting overflowed".to_owned())
+            })?,
+            admitted_bytes: u64::try_from(output_bytes.len()).map_err(|_out_of_range| {
+                Error::Invalid("generated byte accounting overflowed".to_owned())
+            })?,
             final_position: self.position,
             finish,
-            transform_receipt,
-            observer_receipts,
+            transform_receipt: pipeline
+                .as_deref()
+                .map(|active| active.receipt().digest())
+                .transpose()?,
+            observer_receipts: observer_receipt_digests(observers.as_deref())?,
         };
         receipt.digest()?;
         Ok(StatefulGenerationOutput {
@@ -930,7 +950,7 @@ impl<'model> Session<'model> {
         measure: bool,
     ) -> Result<(TokenId, Option<TokenDistribution>), Error> {
         let mut logits = catch_unwind(AssertUnwindSafe(|| self.context.get_logits().to_vec()))
-            .map_err(|_| Error::Native("llama.cpp logits were unavailable".to_owned()))?;
+            .map_err(|_panicked| Error::Native("llama.cpp logits were unavailable".to_owned()))?;
         // A pipeline rewrites the row in place; the measurement must see what
         // the model produced, so only then is a raw copy kept.
         let raw = (measure && pipeline.is_some()).then(|| logits.clone());
@@ -942,7 +962,7 @@ impl<'model> Session<'model> {
             .copied()
             .enumerate()
             .map(|(index, logit)| {
-                let token = i32::try_from(index).map_err(|_| {
+                let token = i32::try_from(index).map_err(|_out_of_range| {
                     Error::Native("vocabulary token identifier overflowed".to_owned())
                 })?;
                 Ok(LlamaTokenData::new(LlamaToken::new(token), logit, 0.0))
@@ -1013,8 +1033,9 @@ impl<'model> Session<'model> {
             model: self.model.artifact_digest().clone(),
             backend: self.backend.clone(),
             state: Digest::of_bytes(STATE_BYTES_DOMAIN, &bytes),
-            state_bytes: u64::try_from(bytes.len())
-                .map_err(|_| Error::Native("native state size exceeds u64".to_owned()))?,
+            state_bytes: u64::try_from(bytes.len()).map_err(|_out_of_range| {
+                Error::Native("native state size exceeds u64".to_owned())
+            })?,
             token_history: Digest::of_serializable(TOKEN_HISTORY_DOMAIN, &self.token_history)?,
             position: self.position,
         };
@@ -1155,8 +1176,9 @@ impl<'model> Session<'model> {
             ));
         }
 
-        let native_position = i32::try_from(last_position)
-            .map_err(|_| Error::Incompatible("checkpoint position exceeds i32".to_owned()))?;
+        let native_position = i32::try_from(last_position).map_err(|_out_of_range| {
+            Error::Incompatible("checkpoint position exceeds i32".to_owned())
+        })?;
         let mut batch = LlamaBatch::new(1, 1);
         batch
             .add(
@@ -1209,18 +1231,21 @@ impl<'model> Session<'model> {
         disposition: ActivationTelemetryDispositionV1,
     ) -> Result<(), Error> {
         self.model.validate_tokens(tokens)?;
-        let token_count = u64::try_from(tokens.len())
-            .map_err(|_| Error::Invalid("native batch token count overflowed".to_owned()))?;
+        let token_count = u64::try_from(tokens.len()).map_err(|_out_of_range| {
+            Error::Invalid("native batch token count overflowed".to_owned())
+        })?;
         let mut batch = LlamaBatch::new(tokens.len(), 1);
         for (offset, token) in tokens.iter().enumerate() {
-            let offset = u64::try_from(offset)
-                .map_err(|_| Error::Invalid("native batch offset overflowed".to_owned()))?;
+            let offset = u64::try_from(offset).map_err(|_out_of_range| {
+                Error::Invalid("native batch offset overflowed".to_owned())
+            })?;
             let position = self
                 .position
                 .checked_add(offset)
                 .ok_or_else(|| Error::Invalid("native position overflowed".to_owned()))?;
-            let position = i32::try_from(position)
-                .map_err(|_| Error::Invalid("native position exceeds i32".to_owned()))?;
+            let position = i32::try_from(position).map_err(|_out_of_range| {
+                Error::Invalid("native position exceeds i32".to_owned())
+            })?;
             batch
                 .add(
                     LlamaToken::new(token.get()),
@@ -1350,6 +1375,42 @@ fn deliver_admission(
     Ok(observers.observe(token)?)
 }
 
+fn admit_chunk(progress: &mut PrefillProgress, tokens: usize) -> Result<(), Error> {
+    let chunk_tokens = u64::try_from(tokens)
+        .map_err(|_out_of_range| Error::Invalid("prefill chunk size overflowed".to_owned()))?;
+    progress.admitted_tokens = progress
+        .admitted_tokens
+        .checked_add(chunk_tokens)
+        .ok_or_else(|| Error::Invalid("prefill token accounting overflowed".to_owned()))?;
+    progress.admitted_chunks = progress
+        .admitted_chunks
+        .checked_add(1)
+        .ok_or_else(|| Error::Invalid("prefill chunk accounting overflowed".to_owned()))?;
+    Ok(())
+}
+
+fn stop_sequence_finish(
+    plan: &GenerationPlan,
+    stop_window: &[u8],
+) -> Result<Option<GenerationFinish>, Error> {
+    matching_stop(&plan.stops, stop_window)
+        .map(|index| {
+            let index = u32::try_from(index).map_err(|_out_of_range| {
+                Error::Invalid("stop sequence index overflowed".to_owned())
+            })?;
+            Ok(GenerationFinish::StopSequence { index })
+        })
+        .transpose()
+}
+
+fn observer_receipt_digests(observers: Option<&ObserverSet>) -> Result<Vec<Digest>, Error> {
+    Ok(observers
+        .map_or_else(Vec::new, ObserverSet::receipts)
+        .into_iter()
+        .map(|receipt| receipt.digest())
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
 fn extend_stop_window(plan: &GenerationPlan, window: &mut Vec<u8>, piece: &[u8]) {
     let maximum = maximum_stop_bytes(plan);
     if maximum == 0 {
@@ -1380,8 +1441,9 @@ fn checkpoint_logit_refresh_range(position: u64) -> Result<Option<(u32, u32)>, E
     let Some(last_position) = position.checked_sub(1) else {
         return Ok(None);
     };
-    let last_position = u32::try_from(last_position)
-        .map_err(|_| Error::Incompatible("checkpoint position exceeds u32".to_owned()))?;
+    let last_position = u32::try_from(last_position).map_err(|_out_of_range| {
+        Error::Incompatible("checkpoint position exceeds u32".to_owned())
+    })?;
     let end_position = last_position
         .checked_add(1)
         .ok_or_else(|| Error::Incompatible("checkpoint position overflowed".to_owned()))?;
@@ -1479,7 +1541,7 @@ mod tests {
             recurrent_state_slots: 0,
         };
         let identity = compatibility.digest();
-        assert_eq!(identity, compatibility.clone().digest());
+        assert_eq!(identity, compatibility.digest());
         let variants = [
             ContextCompatibility {
                 runtime: Digest::of_bytes("test-runtime", b"two"),
@@ -1520,7 +1582,7 @@ mod tests {
             },
             ContextCompatibility {
                 recurrent_state_slots: 1,
-                ..compatibility.clone()
+                ..compatibility
             },
         ];
         for variant in &variants {

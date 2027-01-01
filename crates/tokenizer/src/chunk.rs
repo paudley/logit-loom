@@ -80,11 +80,12 @@ pub fn plan_chunks(
         });
     }
     let width = usize::try_from(policy.maximum_tokens)
-        .map_err(|_| TokenizationError::Invalid("chunk width overflowed".to_owned()))?;
-    let overlap = usize::try_from(policy.overlap_tokens)
-        .map_err(|_| TokenizationError::Invalid("chunk overlap overflowed".to_owned()))?;
+        .map_err(|_out_of_range| TokenizationError::Invalid("chunk width overflowed".to_owned()))?;
+    let overlap = usize::try_from(policy.overlap_tokens).map_err(|_out_of_range| {
+        TokenizationError::Invalid("chunk overlap overflowed".to_owned())
+    })?;
     let maximum_chunks = usize::try_from(policy.maximum_chunks)
-        .map_err(|_| TokenizationError::Invalid("chunk count overflowed".to_owned()))?;
+        .map_err(|_out_of_range| TokenizationError::Invalid("chunk count overflowed".to_owned()))?;
     let step = width - overlap;
     let mut chunks = Vec::with_capacity(spans.len().div_ceil(step).min(maximum_chunks));
     let mut start = 0_usize;
@@ -101,10 +102,12 @@ pub fn plan_chunks(
             .max()
             .unwrap_or(source_start);
         chunks.push(SourceChunk {
-            token_start: u64::try_from(start)
-                .map_err(|_| TokenizationError::Invalid("token offset overflowed".to_owned()))?,
-            token_end: u64::try_from(end)
-                .map_err(|_| TokenizationError::Invalid("token offset overflowed".to_owned()))?,
+            token_start: u64::try_from(start).map_err(|_out_of_range| {
+                TokenizationError::Invalid("token offset overflowed".to_owned())
+            })?,
+            token_end: u64::try_from(end).map_err(|_out_of_range| {
+                TokenizationError::Invalid("token offset overflowed".to_owned())
+            })?,
             source_start: u64::from(source_start),
             source_end: u64::from(source_end),
         });

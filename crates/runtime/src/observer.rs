@@ -32,8 +32,18 @@ pub struct ObserversBuilder {
     observers: Vec<(Digest, Box<dyn Observer>)>,
 }
 
+impl std::fmt::Debug for ObserversBuilder {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ObserversBuilder")
+            .field("observers", &self.observers.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl ObserversBuilder {
     /// Creates an empty observer builder.
+    #[must_use]
     pub const fn new() -> Self {
         Self {
             observers: Vec::new(),
@@ -41,6 +51,7 @@ impl ObserversBuilder {
     }
 
     /// Returns the number of observers currently declared.
+    #[must_use]
     pub fn observer_count(&self) -> usize {
         self.observers.len()
     }

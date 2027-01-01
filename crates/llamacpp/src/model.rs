@@ -49,11 +49,13 @@ impl Runtime {
     }
 
     /// Returns the native binding compatibility identity.
+    #[must_use]
     pub const fn identity(&self) -> &Digest {
         &self.identity
     }
 
     /// Returns the readable build compatibility label bound into checkpoints.
+    #[must_use]
     pub fn compatibility_label(&self) -> &str {
         &self.compatibility
     }
@@ -64,6 +66,7 @@ impl Runtime {
     /// This does not transfer backend lifecycle authority. Operations issued
     /// through the returned handle are not covered by Logit Loom plans or
     /// receipts.
+    #[must_use]
     pub const fn native_backend(&self) -> &LlamaBackend {
         &self.native
     }
@@ -372,16 +375,19 @@ impl Model {
     }
 
     /// Returns the content identity of the exact GGUF bytes.
+    #[must_use]
     pub const fn artifact_digest(&self) -> &Digest {
         &self.artifact
     }
 
     /// Returns the exact architecture name reported by GGUF metadata.
+    #[must_use]
     pub fn architecture(&self) -> &str {
         &self.architecture
     }
 
     /// Returns content- and backend-bound text topology.
+    #[must_use]
     pub const fn topology(&self) -> &TextModelTopologyV1 {
         &self.topology
     }
@@ -392,6 +398,7 @@ impl Model {
     /// This does not transfer model lifecycle authority. Operations issued
     /// through the returned handle are not covered by Logit Loom plans or
     /// receipts.
+    #[must_use]
     pub const fn native_model(&self) -> &LlamaModel {
         &self.native
     }
@@ -400,11 +407,13 @@ impl Model {
     ///
     /// Router and named tensor sites must carry this identity before they can
     /// be lowered by this adapter revision.
+    #[must_use]
     pub const fn tensor_selector_implementation(&self) -> &Digest {
         &self.tensor_selector_implementation
     }
 
     /// Returns observed llama.cpp device descriptions.
+    #[must_use]
     pub fn devices(&self) -> &[String] {
         &self.devices
     }
@@ -417,7 +426,7 @@ impl Model {
     pub fn vocabulary_size(&self) -> Result<u32, Error> {
         validate_vocabulary_size(self.native.n_vocab())?;
         u32::try_from(self.native.n_vocab())
-            .map_err(|_| Error::Native("model vocabulary size exceeds u32".to_owned()))
+            .map_err(|_out_of_range| Error::Native("model vocabulary size exceeds u32".to_owned()))
     }
 
     /// Tokenizes exact UTF-8 input with the model tokenizer.
@@ -458,6 +467,7 @@ impl Model {
     }
 
     /// Returns whether a token terminates generation.
+    #[must_use]
     pub fn is_end_of_generation(&self, token: TokenId) -> bool {
         self.native.is_eog_token(LlamaToken::new(token.get()))
     }
@@ -636,7 +646,7 @@ fn positive_native_dimension(value: i32, field: &'static str) -> Result<u32, Err
         )));
     }
     u32::try_from(value)
-        .map_err(|_| Error::Incompatible(format!("{field} exceeds the u32 contract")))
+        .map_err(|_out_of_range| Error::Incompatible(format!("{field} exceeds the u32 contract")))
 }
 
 fn optional_native_dimension(value: i32, field: &'static str) -> Result<Option<u32>, Error> {
@@ -650,7 +660,7 @@ fn optional_native_dimension(value: i32, field: &'static str) -> Result<Option<u
     }
     u32::try_from(value)
         .map(Some)
-        .map_err(|_| Error::Incompatible(format!("{field} exceeds the u32 contract")))
+        .map_err(|_out_of_range| Error::Incompatible(format!("{field} exceeds the u32 contract")))
 }
 
 /// Computes the `llamacpp-architecture-implementation-v1` identity of one

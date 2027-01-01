@@ -21,6 +21,17 @@ pub struct TransformContext<'a> {
     logits: &'a mut [f32],
 }
 
+impl std::fmt::Debug for TransformContext<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TransformContext")
+            .field("step", &self.step)
+            .field("causal_tokens", &self.causal_tokens.len())
+            .field("candidates", &self.candidate_tokens.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a> TransformContext<'a> {
     /// Creates a validated borrowed candidate view.
     ///
@@ -47,16 +58,19 @@ impl<'a> TransformContext<'a> {
     }
 
     /// Zero-based sampling step.
+    #[must_use]
     pub const fn step(&self) -> u32 {
         self.step
     }
 
     /// Exact prompt and previously admitted generation tokens.
+    #[must_use]
     pub const fn causal_tokens(&self) -> &[TokenId] {
         self.causal_tokens
     }
 
     /// Immutable candidate token identifiers.
+    #[must_use]
     pub const fn candidate_tokens(&self) -> &[TokenId] {
         self.candidate_tokens
     }
@@ -109,6 +123,15 @@ pub struct Stage {
     implementation: Box<dyn LogitTransform>,
 }
 
+impl std::fmt::Debug for Stage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Stage")
+            .field("specification", &self.specification)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Stage {
     /// Wraps a safe Rust transform with its mechanical contract.
     ///
@@ -127,6 +150,7 @@ impl Stage {
     }
 
     /// Returns the stage contract.
+    #[must_use]
     pub const fn specification(&self) -> &TransformSpec {
         &self.specification
     }
@@ -138,6 +162,7 @@ impl Stage {
 /// succeeds. A returned error therefore cannot expose a partially transformed
 /// vocabulary, although implementation-local state in stages that already ran
 /// may have changed. Begin a fresh call before retrying.
+#[derive(Debug)]
 pub struct Pipeline {
     specification: PipelineSpec,
     stages: Vec<Stage>,
@@ -172,16 +197,19 @@ impl Pipeline {
     }
 
     /// Returns the immutable ordered specification.
+    #[must_use]
     pub const fn specification(&self) -> &PipelineSpec {
         &self.specification
     }
 
     /// Returns current mechanical accounting.
+    #[must_use]
     pub fn receipt(&self) -> PipelineReceipt {
         self.receipt.clone()
     }
 
     /// Returns whether a callback has failed since the last begin.
+    #[must_use]
     pub const fn is_failed(&self) -> bool {
         self.failed
     }
@@ -246,7 +274,7 @@ impl Pipeline {
         let candidate_tokens = indices
             .iter()
             .map(|index| {
-                TokenId::new(i32::try_from(*index).map_err(|_| {
+                TokenId::new(i32::try_from(*index).map_err(|_out_of_range| {
                     PipelineError::InvalidCandidates("token identifier overflowed".to_owned())
                 })?)
                 .map_err(PipelineError::from)
@@ -321,7 +349,7 @@ impl Pipeline {
             });
         }
         let candidate_count = u64::try_from(candidate_logits.len())
-            .map_err(|_| PipelineError::AccountingOverflow("candidate count"))?;
+            .map_err(|_out_of_range| PipelineError::AccountingOverflow("candidate count"))?;
         self.receipt.candidates_copied = self
             .receipt
             .candidates_copied
@@ -329,59 +357,14 @@ impl Pipeline {
             .ok_or(PipelineError::AccountingOverflow("candidates copied"))?;
 
         for index in 0..self.stages.len() {
-            if step >= self.stages[index].specification.max_steps
-                || self.receipt.stages[index].invocations
-                    >= self.stages[index].specification.max_steps
-            {
-                let failure = CallbackFailure::new(
-                    CallbackPhase::Apply,
-                    false,
-                    format!(
-                        "step {step} exceeds stage bound {}",
-                        self.stages[index].specification.max_steps
-                    ),
-                );
-                return Err(self.record_failure(index, failure));
-            }
-            let before = candidate_logits
-                .iter()
-                .map(|value| value.to_bits())
-                .collect::<Vec<_>>();
-            let context =
-                TransformContext::new(step, causal_tokens, candidate_tokens, candidate_logits)?;
-            self.receipt.stages[index].invocations = self.receipt.stages[index]
-                .invocations
-                .checked_add(1)
-                .ok_or(PipelineError::AccountingOverflow("stage invocations"))?;
-            self.receipt.stages[index].candidates_seen = self.receipt.stages[index]
-                .candidates_seen
-                .checked_add(candidate_count)
-                .ok_or(PipelineError::AccountingOverflow("stage candidates seen"))?;
-            let result = catch_unwind(AssertUnwindSafe(|| {
-                self.stages[index].implementation.apply(context)
-            }));
-            if let Some(failure) = callback_result(CallbackPhase::Apply, result) {
-                return Err(self.record_failure(index, failure));
-            }
-            if candidate_logits.iter().any(|value| value.is_nan()) {
-                let failure = CallbackFailure::new(
-                    CallbackPhase::Apply,
-                    false,
-                    "transform produced a NaN logit",
-                );
-                return Err(self.record_failure(index, failure));
-            }
-            let changed = before
-                .iter()
-                .zip(candidate_logits.iter())
-                .filter(|(before, after)| **before != after.to_bits())
-                .count();
-            let changed = u64::try_from(changed)
-                .map_err(|_| PipelineError::AccountingOverflow("changed logits"))?;
-            self.receipt.stages[index].logits_changed = self.receipt.stages[index]
-                .logits_changed
-                .checked_add(changed)
-                .ok_or(PipelineError::AccountingOverflow("stage logits changed"))?;
+            self.apply_stage(
+                index,
+                step,
+                causal_tokens,
+                candidate_tokens,
+                candidate_logits,
+                candidate_count,
+            )?;
         }
 
         self.receipt.invocations = self
@@ -394,6 +377,70 @@ impl Pipeline {
             .candidates_committed
             .checked_add(candidate_count)
             .ok_or(PipelineError::AccountingOverflow("candidates committed"))?;
+        Ok(())
+    }
+
+    fn apply_stage(
+        &mut self,
+        index: usize,
+        step: u32,
+        causal_tokens: &[TokenId],
+        candidate_tokens: &[TokenId],
+        candidate_logits: &mut [f32],
+        candidate_count: u64,
+    ) -> Result<(), PipelineError> {
+        if step >= self.stages[index].specification.max_steps
+            || self.receipt.stages[index].invocations >= self.stages[index].specification.max_steps
+        {
+            let failure = CallbackFailure::new(
+                CallbackPhase::Apply,
+                false,
+                format!(
+                    "step {step} exceeds stage bound {}",
+                    self.stages[index].specification.max_steps
+                ),
+            );
+            return Err(self.record_failure(index, failure));
+        }
+        let before = candidate_logits
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>();
+        let context =
+            TransformContext::new(step, causal_tokens, candidate_tokens, candidate_logits)?;
+        self.receipt.stages[index].invocations = self.receipt.stages[index]
+            .invocations
+            .checked_add(1)
+            .ok_or(PipelineError::AccountingOverflow("stage invocations"))?;
+        self.receipt.stages[index].candidates_seen = self.receipt.stages[index]
+            .candidates_seen
+            .checked_add(candidate_count)
+            .ok_or(PipelineError::AccountingOverflow("stage candidates seen"))?;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            self.stages[index].implementation.apply(context)
+        }));
+        if let Some(failure) = callback_result(CallbackPhase::Apply, result) {
+            return Err(self.record_failure(index, failure));
+        }
+        if candidate_logits.iter().any(|value| value.is_nan()) {
+            let failure = CallbackFailure::new(
+                CallbackPhase::Apply,
+                false,
+                "transform produced a NaN logit",
+            );
+            return Err(self.record_failure(index, failure));
+        }
+        let changed = before
+            .iter()
+            .zip(candidate_logits.iter())
+            .filter(|(before, after)| **before != after.to_bits())
+            .count();
+        let changed = u64::try_from(changed)
+            .map_err(|_out_of_range| PipelineError::AccountingOverflow("changed logits"))?;
+        self.receipt.stages[index].logits_changed = self.receipt.stages[index]
+            .logits_changed
+            .checked_add(changed)
+            .ok_or(PipelineError::AccountingOverflow("stage logits changed"))?;
         Ok(())
     }
 

@@ -31,6 +31,7 @@ pub struct ActivationVectorAccumulatorV1;
 
 impl ActivationVectorAccumulatorV1 {
     /// Returns the exact arithmetic implementation identity.
+    #[must_use]
     pub fn implementation() -> Digest {
         Digest::of_bytes(
             "activation-vector-accumulator-implementation-v1",
@@ -53,8 +54,9 @@ impl ActivationVectorAccumulatorV1 {
     ) -> Result<ActivationVectorBankV1, CoreError> {
         validate_sample_count(samples.len(), "activation mean")?;
         let rows = group_mean(topology, site_family, samples)?;
-        let count = u32::try_from(samples.len())
-            .map_err(|_| CoreError::invalid("activation mean", "sample count exceeds u32"))?;
+        let count = u32::try_from(samples.len()).map_err(|_out_of_range| {
+            CoreError::invalid("activation mean", "sample count exceeds u32")
+        })?;
         ActivationVectorBankV1::new(
             topology,
             site_family,
@@ -77,7 +79,7 @@ impl ActivationVectorAccumulatorV1 {
     /// Returns an error for empty or excessive groups, incompatible sparse
     /// shapes, non-finite rows, arithmetic overflow, or an undefined requested
     /// normalization.
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "finite f64 accumulator differences are intentionally represented as f32 rows"
     )]
@@ -133,10 +135,10 @@ impl ActivationVectorAccumulatorV1 {
                 values,
             });
         }
-        let left_count = u32::try_from(left.len()).map_err(|_| {
+        let left_count = u32::try_from(left.len()).map_err(|_out_of_range| {
             CoreError::invalid("activation difference", "left sample count exceeds u32")
         })?;
-        let right_count = u32::try_from(right.len()).map_err(|_| {
+        let right_count = u32::try_from(right.len()).map_err(|_out_of_range| {
             CoreError::invalid("activation difference", "right sample count exceeds u32")
         })?;
         ActivationVectorBankV1::new(
@@ -191,7 +193,7 @@ fn expected_width(
     }
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
     reason = "bounded ordered samples are accumulated in f64 and intentionally represented as f32 rows"
@@ -202,8 +204,9 @@ fn group_mean(
     samples: &[ActivationVectorSampleV1],
 ) -> Result<Vec<ActivationVectorRowV1>, CoreError> {
     validate_sample_count(samples.len(), "activation accumulator")?;
-    let width = usize::try_from(expected_width(topology, family)?)
-        .map_err(|_| CoreError::invalid("activation accumulator", "row width exceeds usize"))?;
+    let width = usize::try_from(expected_width(topology, family)?).map_err(|_out_of_range| {
+        CoreError::invalid("activation accumulator", "row width exceeds usize")
+    })?;
     let first = samples
         .first()
         .ok_or_else(|| CoreError::invalid("activation accumulator", "samples are empty"))?;
@@ -299,7 +302,7 @@ fn validate_sample(
     Ok(())
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "finite f64-normalized values are intentionally represented as f32 rows"
 )]

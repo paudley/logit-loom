@@ -277,6 +277,7 @@ impl TextMechanicsPlanV2 {
     }
 
     /// Returns the independently selected draft activation-program identity.
+    #[must_use]
     pub fn draft_activation_identity(&self) -> Option<&Digest> {
         self.speculation
             .as_ref()
@@ -287,7 +288,7 @@ impl TextMechanicsPlanV2 {
 /// Resource-release and quiescence evidence at aggregate operation completion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(
+#[expect(
     clippy::struct_excessive_bools,
     reason = "each flag records release of a distinct optional native resource"
 )]
@@ -306,8 +307,9 @@ pub struct TextMechanicsCleanupReceiptV2 {
 
 impl TextMechanicsCleanupReceiptV2 {
     fn validate_for(self, plan: &TextMechanicsPlanV2) -> Result<(), CoreError> {
-        let loras = u32::try_from(plan.loras.len())
-            .map_err(|_| CoreError::invalid("text mechanics cleanup", "LoRA count exceeds u32"))?;
+        let loras = u32::try_from(plan.loras.len()).map_err(|_out_of_range| {
+            CoreError::invalid("text mechanics cleanup", "LoRA count exceeds u32")
+        })?;
         let target_selected = plan.target_activation.is_some();
         let draft_selected = plan.draft_activation_identity().is_some();
         let speculation_selected = plan.speculation.is_some();
@@ -374,7 +376,7 @@ impl TextMechanicsCheckpointReceiptV2 {
             .max()
             .unwrap_or(0)
             .saturating_sub(1);
-        let stop_tail_bytes = u32::try_from(stop_tail.len()).map_err(|_| {
+        let stop_tail_bytes = u32::try_from(stop_tail.len()).map_err(|_out_of_range| {
             CoreError::invalid(
                 "text mechanics checkpoint receipt v2",
                 "stop-prefix byte count exceeds u32",

@@ -104,7 +104,9 @@ impl<T> PoolJob<T> {
     ///
     /// Returns a content-free panic or lost-worker failure.
     pub fn wait(self) -> Result<T, PoolError> {
-        self.receiver.recv().map_err(|_| PoolError::WorkerLost)?
+        self.receiver
+            .recv()
+            .map_err(|_closed| PoolError::WorkerLost)?
     }
 }
 
@@ -113,7 +115,7 @@ trait ErasedJob: Send {
 }
 
 struct Job<F, T> {
-    task: Option<F>,
+    task: F,
     result: mpsc::Sender<Result<T, PoolError>>,
     completed: Arc<AtomicU64>,
     panicked: Arc<AtomicU64>,
@@ -124,16 +126,20 @@ where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
-    fn run(mut self: Box<Self>) {
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.task.take().expect("pool job is consumed exactly once")()
-        }))
-        .map_err(|_payload: Box<dyn Any + Send>| PoolError::TaskPanicked);
+    fn run(self: Box<Self>) {
+        let Self {
+            task,
+            result,
+            completed,
+            panicked,
+        } = *self;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task))
+            .map_err(|_payload: Box<dyn Any + Send>| PoolError::TaskPanicked);
         if outcome.is_err() {
-            self.panicked.fetch_add(1, Ordering::AcqRel);
+            panicked.fetch_add(1, Ordering::AcqRel);
         }
-        let _ = self.result.send(outcome);
-        self.completed.fetch_add(1, Ordering::AcqRel);
+        let _ = result.send(outcome);
+        completed.fetch_add(1, Ordering::AcqRel);
     }
 }
 
@@ -172,15 +178,15 @@ impl DedicatedPool {
     /// Returns an error for invalid bounds or worker creation failure.
     pub fn new(config: PoolConfig) -> Result<Self, PoolError> {
         config.validate()?;
-        let queue_capacity =
-            usize::try_from(config.queue_capacity).map_err(|_| PoolError::InvalidConfig)?;
+        let queue_capacity = usize::try_from(config.queue_capacity)
+            .map_err(|_out_of_range| PoolError::InvalidConfig)?;
         let (sender, receiver) = mpsc::sync_channel::<Box<dyn ErasedJob>>(queue_capacity);
         let receiver = Arc::new(Mutex::new(receiver));
         let submitted = Arc::new(AtomicU64::new(0));
         let completed = Arc::new(AtomicU64::new(0));
         let panicked = Arc::new(AtomicU64::new(0));
         let mut workers = Vec::with_capacity(
-            usize::try_from(config.workers).map_err(|_| PoolError::InvalidConfig)?,
+            usize::try_from(config.workers).map_err(|_out_of_range| PoolError::InvalidConfig)?,
         );
         for index in 0..config.workers {
             let receiver = Arc::clone(&receiver);
@@ -221,7 +227,7 @@ impl DedicatedPool {
         let sender = self.sender.as_ref().ok_or(PoolError::Closed)?;
         let (result, receiver) = mpsc::channel();
         let job = Box::new(Job {
-            task: Some(task),
+            task,
             result,
             completed: Arc::clone(&self.completed),
             panicked: Arc::clone(&self.panicked),
@@ -237,6 +243,7 @@ impl DedicatedPool {
     }
 
     /// Stops accepting work, drains accepted tasks, and joins every worker.
+    #[must_use]
     pub fn close(mut self) -> PoolReceipt {
         self.sender.take();
         let joined = self.workers.drain(..).all(|worker| worker.join().is_ok());

@@ -63,8 +63,9 @@ impl AudioPrefillPlanV1 {
     /// sample sequence.
     pub fn validate_samples(&self, samples: &[f32]) -> Result<u32, CoreError> {
         self.digest()?;
-        let frames = u32::try_from(samples.len())
-            .map_err(|_| CoreError::invalid("audio prefill samples", "frame count exceeds u32"))?;
+        let frames = u32::try_from(samples.len()).map_err(|_out_of_range| {
+            CoreError::invalid("audio prefill samples", "frame count exceeds u32")
+        })?;
         if frames == 0 || frames > self.maximum_frames {
             return Err(CoreError::invalid(
                 "audio prefill samples",

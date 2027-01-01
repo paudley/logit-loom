@@ -34,12 +34,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .next()
         .ok_or("usage: exact_byte_stop MODEL.gguf PROMPT STOP_HEX")?
         .into_string()
-        .map_err(|_| "prompt must be valid UTF-8")?;
+        .map_err(|_not_utf8| "prompt must be valid UTF-8")?;
     let stop_hex = arguments
         .next()
         .ok_or("usage: exact_byte_stop MODEL.gguf PROMPT STOP_HEX")?
         .into_string()
-        .map_err(|_| "stop bytes must be lowercase or uppercase hexadecimal")?;
+        .map_err(|_not_utf8| "stop bytes must be lowercase or uppercase hexadecimal")?;
     if arguments.next().is_some() {
         return Err("usage: exact_byte_stop MODEL.gguf PROMPT STOP_HEX".into());
     }

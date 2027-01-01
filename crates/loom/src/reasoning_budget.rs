@@ -61,6 +61,7 @@ pub struct ReasoningBudgetReport(Arc<AtomicU32>);
 
 impl ReasoningBudgetReport {
     /// Blocks forced closed since the transform last reset.
+    #[must_use]
     pub fn forced_closes(&self) -> u32 {
         self.0.load(Ordering::Relaxed)
     }
@@ -119,16 +120,19 @@ impl ReasoningBudget {
 
     /// A handle that keeps reading the forced-close count after the
     /// transform has moved into a pipeline.
+    #[must_use]
     pub fn report(&self) -> ReasoningBudgetReport {
         self.report.clone()
     }
 
     /// The configured budget in tokens.
+    #[must_use]
     pub const fn budget(&self) -> NonZeroU32 {
         self.budget
     }
 
     /// Whether a reasoning block is open and still counting.
+    #[must_use]
     pub const fn in_block(&self) -> bool {
         matches!(self.phase, Phase::Counting(_))
     }
@@ -148,6 +152,7 @@ impl ReasoningBudget {
     }
 
     /// The token the budget currently forces, if it is forcing.
+    #[must_use]
     pub fn forcing(&self) -> Option<TokenId> {
         match self.phase {
             Phase::Forcing(index) => self.forced.get(index).copied(),

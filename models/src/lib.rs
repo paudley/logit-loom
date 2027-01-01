@@ -89,31 +89,37 @@ impl Catalog {
     }
 
     /// Returns the catalog schema version.
+    #[must_use]
     pub const fn schema_version(&self) -> u32 {
         self.schema_version
     }
 
     /// Returns the interpretation domain for catalog identities.
+    #[must_use]
     pub fn identity_domain(&self) -> &str {
         &self.identity_domain
     }
 
     /// Returns the SHA-256 identity of the exact packaged JSON bytes.
+    #[must_use]
     pub fn packaged_sha256(&self) -> String {
         sha256_bytes(CATALOG_BYTES)
     }
 
     /// Returns the profile IDs selected as default experiment profiles.
+    #[must_use]
     pub fn default_profiles(&self) -> &[String] {
         &self.default_profiles
     }
 
     /// Returns every catalog profile in declared order.
+    #[must_use]
     pub fn profiles(&self) -> &[Profile] {
         &self.profiles
     }
 
     /// Finds one exact profile ID.
+    #[must_use]
     pub fn find_profile(&self, id: &str) -> Option<&Profile> {
         self.profiles.iter().find(|profile| profile.id == id)
     }
@@ -186,61 +192,73 @@ pub struct Profile {
 
 impl Profile {
     /// Returns the stable profile ID.
+    #[must_use]
     pub fn id(&self) -> &str {
         &self.id
     }
 
     /// Returns the human-readable profile name.
+    #[must_use]
     pub fn display_name(&self) -> &str {
         &self.display_name
     }
 
     /// Returns the profile modality.
+    #[must_use]
     pub const fn modality(&self) -> Modality {
         self.modality
     }
 
     /// Returns the intended catalog role.
+    #[must_use]
     pub const fn role(&self) -> Role {
         self.role
     }
 
     /// Returns the checked-in integration status.
+    #[must_use]
     pub const fn integration_status(&self) -> IntegrationStatus {
         self.integration_status
     }
 
     /// Returns the checked-in model-backed acceptance status.
+    #[must_use]
     pub const fn acceptance_status(&self) -> AcceptanceStatus {
         self.acceptance_status
     }
 
     /// Returns the maintained adapter family.
+    #[must_use]
     pub const fn adapter_target(&self) -> AdapterTarget {
         self.adapter_target
     }
 
     /// Returns whether model-backed execution requires accelerator placement.
+    #[must_use]
     pub const fn requires_accelerator(&self) -> bool {
         self.requires_accelerator
     }
 
     /// Returns the policy for executable code supplied by a model repository.
+    #[must_use]
     pub const fn remote_code_policy(&self) -> RemoteCodePolicy {
         self.remote_code_policy
     }
 
     /// Returns the profile's mechanics-only description.
+    #[must_use]
     pub fn notes(&self) -> &str {
         &self.notes
     }
 
     /// Returns exact acquisition sources in declared order.
+    #[must_use]
     pub fn sources(&self) -> &[Source] {
         &self.sources
     }
 
     /// Returns the sum of catalogued file sizes.
+    #[must_use]
     pub fn total_bytes(&self) -> u64 {
         self.sources
             .iter()
@@ -249,11 +267,13 @@ impl Profile {
     }
 
     /// Returns the number of exact files in this profile.
+    #[must_use]
     pub fn file_count(&self) -> usize {
         self.sources.iter().map(|source| source.files.len()).sum()
     }
 
     /// Finds an exact source and artifact path.
+    #[must_use]
     pub fn find_artifact(&self, source_id: &str, path: &str) -> Option<(&Source, &ArtifactFile)> {
         self.sources
             .iter()
@@ -392,6 +412,7 @@ pub enum Modality {
 
 impl Modality {
     /// Returns the serialized spelling.
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Text => "text",
@@ -412,6 +433,7 @@ pub enum Role {
 
 impl Role {
     /// Returns the serialized spelling.
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Toy => "toy",
@@ -442,6 +464,7 @@ pub enum IntegrationStatus {
 
 impl IntegrationStatus {
     /// Returns the serialized spelling.
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Catalogued => "catalogued",
@@ -462,6 +485,7 @@ pub enum AcceptanceStatus {
 
 impl AcceptanceStatus {
     /// Returns the serialized spelling.
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NotRun => "not-run",
@@ -491,26 +515,31 @@ pub struct Source {
 
 impl Source {
     /// Returns the source ID within its profile.
+    #[must_use]
     pub fn id(&self) -> &str {
         &self.id
     }
 
     /// Returns the Hugging Face repository name.
+    #[must_use]
     pub fn repository(&self) -> &str {
         &self.repository
     }
 
     /// Returns the exact immutable source revision.
+    #[must_use]
     pub fn revision(&self) -> &str {
         &self.revision
     }
 
     /// Returns the profile-relative destination directory.
+    #[must_use]
     pub fn local_subdir(&self) -> &str {
         &self.local_subdir
     }
 
     /// Returns exact files in declared order.
+    #[must_use]
     pub fn files(&self) -> &[ArtifactFile] {
         &self.files
     }
@@ -527,16 +556,19 @@ pub struct ArtifactFile {
 
 impl ArtifactFile {
     /// Returns the source-relative path.
+    #[must_use]
     pub fn path(&self) -> &str {
         &self.path
     }
 
     /// Returns the exact expected byte count.
+    #[must_use]
     pub const fn bytes(&self) -> u64 {
         self.bytes
     }
 
     /// Returns the expected SHA-256 digest, when recorded.
+    #[must_use]
     pub fn sha256(&self) -> Option<&str> {
         self.sha256.as_deref()
     }
@@ -577,11 +609,13 @@ pub struct VerifiedArtifact {
 
 impl VerifiedArtifact {
     /// Returns the verified caller-local path.
+    #[must_use]
     pub fn path(&self) -> &Path {
         &self.local_path
     }
 
     /// Returns the path-free verification receipt.
+    #[must_use]
     pub const fn receipt(&self) -> &ArtifactReceipt {
         &self.receipt
     }

@@ -91,18 +91,30 @@ unsafe boundary requires a written safety contract, focused tests, and review.
 
 ## Development commands
 
-The repository pins its minimum supported Rust toolchain in
-`rust-toolchain.toml`.
+`rust-toolchain.toml` selects the nightly compiler for development and for every
+gate. `Cargo.toml` declares the minimum supported version of the published
+crates, which a separate CI job checks.
 
 ```sh
-make check-core
+git config core.hooksPath .githooks
+make precommit
 make check
+make test
+make check-core
 make doc
 make package-list
 ```
 
-`make check-core` avoids compiling llama.cpp. `make check` compiles the default
-adapter but performs no model inference. Never download a model in a test or
+The commit hook runs `make precommit`: the document checks, the format and
+dependency-source checks, and Clippy on library and binary targets. `make check`
+adds Clippy on every target and the model catalog check. `make test` runs every
+test and documentation test. `make portable` is the part of `make check` that
+needs no workstation tool, and hosted CI runs it. `make precommit`, `make check`
+and `make portable` need `cargo-deny`; `make precommit` also needs `prose-check`
+and `text-check`. `make test` needs neither.
+
+`make check-core` avoids compiling llama.cpp. `make check` and `make test`
+compile the default adapter but perform no model inference. Never download a model in a test or
 CI job.
 
 Live model tests must be opt-in, use a caller-supplied local artifact, record
@@ -114,7 +126,9 @@ inference.
 ## Rust style and API design
 
 - Run `cargo fmt`; the workspace denies missing public documentation.
-- Keep `cargo clippy --workspace --all-targets -- -D warnings` clean.
+- Keep `make clippy` and `make clippy-all` clean. Suppress a lint with
+  `#[expect(..., reason = "...")]` on the smallest item, never with `#[allow]`.
+- Keep a function under 80 lines and a source file under 5,000 lines.
 - Prefer typed errors and checked conversions over panics or lossy casts.
 - Keep public contracts small, serializable, and backend-neutral when possible.
 - Put native types only in adapter crates.

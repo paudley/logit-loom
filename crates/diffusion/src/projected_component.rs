@@ -223,6 +223,7 @@ pub struct ProjectedComponentOutputV1 {
 }
 
 /// Returns the exact reference-transform implementation identity.
+#[must_use]
 pub fn projected_component_implementation_v1() -> Digest {
     Digest::of_bytes(
         "projected-component-implementation-v1",
@@ -231,16 +232,19 @@ pub fn projected_component_implementation_v1() -> Digest {
 }
 
 /// Returns the exact source-component identity.
+#[must_use]
 pub fn projected_component_source_v1(bytes: &[u8]) -> Digest {
     Digest::of_bytes("projected-component-source-v1", bytes)
 }
 
 /// Returns the exact canonical little-endian basis identity.
+#[must_use]
 pub fn projected_component_basis_v1(bytes: &[u8]) -> Digest {
     Digest::of_bytes("projected-component-basis-f32-le-v1", bytes)
 }
 
 /// Returns the exact derived-component identity.
+#[must_use]
 pub fn projected_component_output_v1(bytes: &[u8]) -> Digest {
     Digest::of_bytes("projected-component-output-v1", bytes)
 }
@@ -288,64 +292,14 @@ pub fn project_safetensors_component_v1(
     let mut output = source.to_vec();
     let mut receipts = Vec::with_capacity(plan.tensors.len());
     for name in &plan.tensors {
-        let tensor = parsed.tensors.get(name).ok_or_else(|| {
-            CoreError::invalid("projected component plan", "selected tensor is absent")
-        })?;
-        if tensor.dtype != "F32" || tensor.shape.len() != 2 {
-            return Err(CoreError::invalid(
-                "projected component tensor",
-                "selected tensors must be rank-two F32 matrices",
-            ));
-        }
-        let rows = tensor.shape[0];
-        let columns = tensor.shape[1];
-        let feature = match plan.formula {
-            ProjectedComponentFormulaV1::LeftProjection => rows,
-            ProjectedComponentFormulaV1::RightProjection => columns,
-        };
-        if feature != u64::from(plan.basis.feature_width) {
-            return Err(CoreError::invalid(
-                "projected component tensor",
-                "declared feature axis is incompatible with the basis width",
-            ));
-        }
-        let absolute_start = parsed
-            .data_start
-            .checked_add(tensor.start)
-            .ok_or_else(|| CoreError::invalid("SafeTensors", "tensor offset overflowed"))?;
-        let absolute_end = parsed
-            .data_start
-            .checked_add(tensor.end)
-            .ok_or_else(|| CoreError::invalid("SafeTensors", "tensor end overflowed"))?;
-        let source_tensor = source.get(absolute_start..absolute_end).ok_or_else(|| {
-            CoreError::invalid("SafeTensors", "tensor range exceeds source bytes")
-        })?;
-        let values = decode_f32(source_tensor, "projected component tensor")?;
-        let expected_elements = rows.checked_mul(columns).ok_or_else(|| {
-            CoreError::invalid("projected component tensor", "matrix size overflowed")
-        })?;
-        if u64::try_from(values.len()).unwrap_or(u64::MAX) != expected_elements {
-            return Err(CoreError::invalid(
-                "projected component tensor",
-                "matrix shape and byte count differ",
-            ));
-        }
-        let transformed = transform_matrix(&values, rows, columns, &basis, plan)?;
-        let transformed_bytes = encode_f32(&transformed);
-        if transformed_bytes.len() != source_tensor.len() {
-            return Err(CoreError::invalid(
-                "projected component tensor",
-                "projection changed the tensor byte length",
-            ));
-        }
-        output[absolute_start..absolute_end].copy_from_slice(&transformed_bytes);
-        receipts.push(ProjectedComponentTensorReceiptV1 {
-            name: name.clone(),
-            before: Digest::of_bytes("projected-component-tensor-v1", source_tensor),
-            after: Digest::of_bytes("projected-component-tensor-v1", &transformed_bytes),
-            rows,
-            columns,
-        });
+        receipts.push(project_tensor(
+            source,
+            &parsed,
+            &basis,
+            plan,
+            name,
+            &mut output,
+        )?);
     }
 
     let manifest = ProjectedComponentManifestV1 {
@@ -362,6 +316,74 @@ pub fn project_safetensors_component_v1(
     Ok(ProjectedComponentOutputV1 {
         bytes: output,
         manifest,
+    })
+}
+
+fn project_tensor(
+    source: &[u8],
+    parsed: &ParsedSafeTensors,
+    basis: &[f32],
+    plan: &ProjectedComponentPlanV1,
+    name: &str,
+    output: &mut [u8],
+) -> Result<ProjectedComponentTensorReceiptV1, CoreError> {
+    let tensor = parsed.tensors.get(name).ok_or_else(|| {
+        CoreError::invalid("projected component plan", "selected tensor is absent")
+    })?;
+    if tensor.dtype != "F32" || tensor.shape.len() != 2 {
+        return Err(CoreError::invalid(
+            "projected component tensor",
+            "selected tensors must be rank-two F32 matrices",
+        ));
+    }
+    let rows = tensor.shape[0];
+    let columns = tensor.shape[1];
+    let feature = match plan.formula {
+        ProjectedComponentFormulaV1::LeftProjection => rows,
+        ProjectedComponentFormulaV1::RightProjection => columns,
+    };
+    if feature != u64::from(plan.basis.feature_width) {
+        return Err(CoreError::invalid(
+            "projected component tensor",
+            "declared feature axis is incompatible with the basis width",
+        ));
+    }
+    let absolute_start = parsed
+        .data_start
+        .checked_add(tensor.start)
+        .ok_or_else(|| CoreError::invalid("SafeTensors", "tensor offset overflowed"))?;
+    let absolute_end = parsed
+        .data_start
+        .checked_add(tensor.end)
+        .ok_or_else(|| CoreError::invalid("SafeTensors", "tensor end overflowed"))?;
+    let source_tensor = source
+        .get(absolute_start..absolute_end)
+        .ok_or_else(|| CoreError::invalid("SafeTensors", "tensor range exceeds source bytes"))?;
+    let values = decode_f32(source_tensor, "projected component tensor")?;
+    let expected_elements = rows.checked_mul(columns).ok_or_else(|| {
+        CoreError::invalid("projected component tensor", "matrix size overflowed")
+    })?;
+    if u64::try_from(values.len()).unwrap_or(u64::MAX) != expected_elements {
+        return Err(CoreError::invalid(
+            "projected component tensor",
+            "matrix shape and byte count differ",
+        ));
+    }
+    let transformed = transform_matrix(&values, rows, columns, basis, plan)?;
+    let transformed_bytes = encode_f32(&transformed);
+    if transformed_bytes.len() != source_tensor.len() {
+        return Err(CoreError::invalid(
+            "projected component tensor",
+            "projection changed the tensor byte length",
+        ));
+    }
+    output[absolute_start..absolute_end].copy_from_slice(&transformed_bytes);
+    Ok(ProjectedComponentTensorReceiptV1 {
+        name: name.to_owned(),
+        before: Digest::of_bytes("projected-component-tensor-v1", source_tensor),
+        after: Digest::of_bytes("projected-component-tensor-v1", &transformed_bytes),
+        rows,
+        columns,
     })
 }
 
@@ -408,9 +430,13 @@ impl ParsedSafeTensors {
             .get(..8)
             .ok_or_else(|| CoreError::invalid("SafeTensors", "header length is absent"))?
             .try_into()
-            .map_err(|_| CoreError::invalid("SafeTensors", "header length is malformed"))?;
-        let header_len = usize::try_from(u64::from_le_bytes(length_bytes))
-            .map_err(|_| CoreError::invalid("SafeTensors", "header length exceeds usize"))?;
+            .map_err(|_out_of_range| {
+                CoreError::invalid("SafeTensors", "header length is malformed")
+            })?;
+        let header_len =
+            usize::try_from(u64::from_le_bytes(length_bytes)).map_err(|_out_of_range| {
+                CoreError::invalid("SafeTensors", "header length exceeds usize")
+            })?;
         if header_len == 0 || header_len > MAX_PROJECTED_COMPONENT_HEADER_BYTES {
             return Err(CoreError::invalid(
                 "SafeTensors",
@@ -523,13 +549,13 @@ fn parse_tensor_entry(value: &Value) -> Result<TensorEntry, CoreError> {
             .as_u64()
             .ok_or_else(|| CoreError::invalid("SafeTensors", "tensor start must be an integer"))?,
     )
-    .map_err(|_| CoreError::invalid("SafeTensors", "tensor start exceeds usize"))?;
+    .map_err(|_out_of_range| CoreError::invalid("SafeTensors", "tensor start exceeds usize"))?;
     let end = usize::try_from(
         offsets[1]
             .as_u64()
             .ok_or_else(|| CoreError::invalid("SafeTensors", "tensor end must be an integer"))?,
     )
-    .map_err(|_| CoreError::invalid("SafeTensors", "tensor end exceeds usize"))?;
+    .map_err(|_out_of_range| CoreError::invalid("SafeTensors", "tensor end exceeds usize"))?;
     Ok(TensorEntry {
         dtype,
         shape,
@@ -546,13 +572,16 @@ fn transform_matrix(
     plan: &ProjectedComponentPlanV1,
 ) -> Result<Vec<f32>, CoreError> {
     let rows = usize::try_from(rows)
-        .map_err(|_| CoreError::invalid("projected component", "rows exceed usize"))?;
-    let columns = usize::try_from(columns)
-        .map_err(|_| CoreError::invalid("projected component", "columns exceed usize"))?;
-    let width = usize::try_from(plan.basis.feature_width)
-        .map_err(|_| CoreError::invalid("projected component", "basis width exceeds usize"))?;
-    let rank = usize::try_from(plan.basis.rank)
-        .map_err(|_| CoreError::invalid("projected component", "basis rank exceeds usize"))?;
+        .map_err(|_out_of_range| CoreError::invalid("projected component", "rows exceed usize"))?;
+    let columns = usize::try_from(columns).map_err(|_out_of_range| {
+        CoreError::invalid("projected component", "columns exceed usize")
+    })?;
+    let width = usize::try_from(plan.basis.feature_width).map_err(|_out_of_range| {
+        CoreError::invalid("projected component", "basis width exceeds usize")
+    })?;
+    let rank = usize::try_from(plan.basis.rank).map_err(|_out_of_range| {
+        CoreError::invalid("projected component", "basis rank exceeds usize")
+    })?;
     let strength = f64::from(plan.strength()?);
     if strength == 0.0 {
         return Ok(values.to_vec());
@@ -604,7 +633,7 @@ fn transform_matrix(
     Ok(output)
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "the declared output representation is finite f32"
 )]
@@ -622,10 +651,12 @@ fn finite_f32(value: f64) -> Result<f32, CoreError> {
 fn validate_basis(values: &[f32], basis: &ProjectedComponentBasisV1) -> Result<(), CoreError> {
     const TOLERANCE: f64 = 1.0e-5;
 
-    let width = usize::try_from(basis.feature_width)
-        .map_err(|_| CoreError::invalid("projected component basis", "width exceeds usize"))?;
-    let rank = usize::try_from(basis.rank)
-        .map_err(|_| CoreError::invalid("projected component basis", "rank exceeds usize"))?;
+    let width = usize::try_from(basis.feature_width).map_err(|_out_of_range| {
+        CoreError::invalid("projected component basis", "width exceeds usize")
+    })?;
+    let rank = usize::try_from(basis.rank).map_err(|_out_of_range| {
+        CoreError::invalid("projected component basis", "rank exceeds usize")
+    })?;
     if values.len() != width.saturating_mul(rank) {
         return Err(CoreError::invalid(
             "projected component basis",

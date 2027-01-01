@@ -61,6 +61,7 @@ pub struct BpeScratch {
 
 impl BpeScratch {
     /// Creates empty reusable work storage.
+    #[must_use]
     pub const fn new() -> Self {
         Self {
             symbols: Vec::new(),
@@ -72,11 +73,13 @@ impl BpeScratch {
     }
 
     /// Returns the largest initial-symbol count observed by this scratch.
+    #[must_use]
     pub const fn peak_symbols(&self) -> usize {
         self.peak_symbols
     }
 
     /// Returns retained symbol capacity for deployment accounting.
+    #[must_use]
     pub fn symbol_capacity(&self) -> usize {
         self.symbols.capacity()
     }
@@ -154,16 +157,19 @@ impl RankedBpe {
     }
 
     /// Returns the exact canonical merge-table identity.
+    #[must_use]
     pub const fn merges_identity(&self) -> &Digest {
         &self.merges_identity
     }
 
     /// Returns the exact source/kernel/table implementation identity.
+    #[must_use]
     pub const fn implementation(&self) -> &Digest {
         &self.implementation
     }
 
     /// Returns canonical merge rules.
+    #[must_use]
     pub fn rules(&self) -> &[BpeMerge] {
         &self.canonical
     }
@@ -245,10 +251,13 @@ impl RankedBpe {
         let mut packed = [u32::MAX; SHORT_MERGE_MAX];
         let mut merged = [None; SHORT_MERGE_MAX];
         for index in 0..count {
-            next[index] = u8::try_from(index + 1)
-                .map_err(|_| TokenizationError::Invalid("short BPE index exceeds u8".to_owned()))?;
+            next[index] = u8::try_from(index + 1).map_err(|_out_of_range| {
+                TokenizationError::Invalid("short BPE index exceeds u8".to_owned())
+            })?;
             previous[index] = u8::try_from(index)
-                .map_err(|_| TokenizationError::Invalid("short BPE index exceeds u8".to_owned()))?
+                .map_err(|_out_of_range| {
+                    TokenizationError::Invalid("short BPE index exceeds u8".to_owned())
+                })?
                 .wrapping_sub(1);
         }
         for index in 0..count - 1 {
@@ -263,7 +272,7 @@ impl RankedBpe {
             if best == u32::MAX {
                 break;
             }
-            let index = usize::try_from(best & 0x1f).map_err(|_| {
+            let index = usize::try_from(best & 0x1f).map_err(|_out_of_range| {
                 TokenizationError::Invalid("short BPE position exceeds usize".to_owned())
             })?;
             let token = merged[index].ok_or_else(|| {
@@ -273,13 +282,13 @@ impl RankedBpe {
             let new_right = usize::from(next[dead]);
             scratch.symbols[index].token = token;
             scratch.symbols[index].end = scratch.symbols[dead].end;
-            next[index] = u8::try_from(new_right).map_err(|_| {
+            next[index] = u8::try_from(new_right).map_err(|_out_of_range| {
                 TokenizationError::Invalid("short BPE neighbor exceeds u8".to_owned())
             })?;
             packed[dead] = u32::MAX;
             merged[dead] = None;
             if new_right < count {
-                previous[new_right] = u8::try_from(index).map_err(|_| {
+                previous[new_right] = u8::try_from(index).map_err(|_out_of_range| {
                     TokenizationError::Invalid("short BPE index exceeds u8".to_owned())
                 })?;
                 (packed[index], merged[index]) = self.packed_merge(
@@ -527,18 +536,20 @@ impl RankedByteBpe {
             }
             BoundaryTokenPolicy::None | BoundaryTokenPolicy::Beginning => None,
         };
-        let source_end = u32::try_from(source.len()).map_err(|_| TokenizationError::Bound {
-            field: "source bytes",
-            limit: crate::MAX_ROW_BYTES,
-        })?;
+        let source_end =
+            u32::try_from(source.len()).map_err(|_out_of_range| TokenizationError::Bound {
+                field: "source bytes",
+                limit: crate::MAX_ROW_BYTES,
+            })?;
         cancellation.check()?;
         scratch.symbols.clear();
         scratch.symbols.reserve(source.len());
         for (offset, byte) in source.iter().copied().enumerate() {
-            let start = u32::try_from(offset).map_err(|_| TokenizationError::Bound {
-                field: "source bytes",
-                limit: crate::MAX_ROW_BYTES,
-            })?;
+            let start =
+                u32::try_from(offset).map_err(|_out_of_range| TokenizationError::Bound {
+                    field: "source bytes",
+                    limit: crate::MAX_ROW_BYTES,
+                })?;
             scratch.symbols.push(TokenSpan {
                 token: self.byte_tokens[usize::from(byte)],
                 start,
@@ -737,8 +748,9 @@ fn derive_vocabulary(
         .collect::<HashSet<_>>();
     let mut vocabulary = BTreeMap::<i32, Vec<u8>>::new();
     for (byte, token) in byte_tokens.iter().copied().enumerate() {
-        let byte = u8::try_from(byte)
-            .map_err(|_| TokenizationError::Invalid("byte root exceeds u8".to_owned()))?;
+        let byte = u8::try_from(byte).map_err(|_out_of_range| {
+            TokenizationError::Invalid("byte root exceeds u8".to_owned())
+        })?;
         if !valid_utf8_stream_byte(byte) {
             continue;
         }

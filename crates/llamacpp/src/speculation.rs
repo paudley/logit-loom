@@ -118,6 +118,18 @@ pub struct SpeculativeRequest<'a> {
     observers: Option<&'a mut ObserverSet>,
 }
 
+impl std::fmt::Debug for SpeculativeRequest<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SpeculativeRequest")
+            .field("prompt_tokens", &self.prompt.len())
+            .field("speculation", &self.speculation)
+            .field("options", &self.options)
+            .field("target_loras", &self.target_loras)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a> SpeculativeRequest<'a> {
     /// Constructs a request with default context options and no callbacks.
     #[must_use]
@@ -277,26 +289,31 @@ impl std::fmt::Debug for SpeculativeStateSnapshot {
 
 impl SpeculativeStateSnapshot {
     /// Returns serializable, content-bound checkpoint accounting.
+    #[must_use]
     pub const fn receipt(&self) -> &SpeculativeCheckpointReceiptV1 {
         &self.receipt
     }
 
     /// Returns the complete mechanics used to build this causal state.
+    #[must_use]
     pub const fn mechanics(&self) -> &TextMechanicsPlanV2 {
         &self.mechanics
     }
 
     /// Returns the opaque target-context state.
+    #[must_use]
     pub const fn target_state(&self) -> &StateSnapshot {
         &self.target
     }
 
     /// Returns the opaque draft-context state.
+    #[must_use]
     pub const fn draft_state(&self) -> &StateSnapshot {
         &self.draft
     }
 
     /// Returns the opaque native speculative implementation state.
+    #[must_use]
     pub fn implementation_state(&self) -> &[u8] {
         &self.implementation_state
     }
@@ -342,6 +359,17 @@ pub struct SpeculativeContinuationRequest<'a> {
     target_control_vector: Option<&'a ControlVector>,
     pipeline: Option<&'a mut Pipeline>,
     observers: Option<&'a mut ObserverSet>,
+}
+
+impl std::fmt::Debug for SpeculativeContinuationRequest<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SpeculativeContinuationRequest")
+            .field("speculation", &self.speculation)
+            .field("options", &self.options)
+            .field("target_loras", &self.target_loras)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> SpeculativeContinuationRequest<'a> {
@@ -546,7 +574,7 @@ pub fn resume_speculative_checkpointed(
     })
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "restore order and the two native mechanisms remain adjacent for state-audit review"
 )]
@@ -607,9 +635,9 @@ fn resume_speculative_inner(
     draft.restore_envelope_state(&checkpoint.draft, None)?;
 
     let maximum_draft = i32::try_from(plan.maximum_draft_tokens)
-        .map_err(|_| Error::Invalid("maximum draft tokens exceed i32".to_owned()))?;
+        .map_err(|_out_of_range| Error::Invalid("maximum draft tokens exceed i32".to_owned()))?;
     let minimum_draft = i32::try_from(plan.minimum_draft_tokens)
-        .map_err(|_| Error::Invalid("minimum draft tokens exceed i32".to_owned()))?;
+        .map_err(|_out_of_range| Error::Invalid("minimum draft tokens exceed i32".to_owned()))?;
     let probability_floor = plan.probability_floor()?;
     let loras = std::mem::take(&mut request.target_loras);
     let control_vector = request.target_control_vector;
@@ -645,7 +673,7 @@ fn resume_speculative_inner(
     )
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "native continuation lowering receives every prevalidated mechanic explicitly"
 )]
@@ -742,7 +770,7 @@ pub(crate) enum SpeculativeExecutionOutcome {
     PrefillStopped(Box<SpeculativePrefillStoppedOutput>),
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "fresh execution and state capture keep both native mechanisms structurally identical"
 )]
@@ -798,9 +826,9 @@ fn generate_speculative_inner(
     )?;
 
     let maximum_draft = i32::try_from(plan.maximum_draft_tokens)
-        .map_err(|_| Error::Invalid("maximum draft tokens exceed i32".to_owned()))?;
+        .map_err(|_out_of_range| Error::Invalid("maximum draft tokens exceed i32".to_owned()))?;
     let minimum_draft = i32::try_from(plan.minimum_draft_tokens)
-        .map_err(|_| Error::Invalid("minimum draft tokens exceed i32".to_owned()))?;
+        .map_err(|_out_of_range| Error::Invalid("minimum draft tokens exceed i32".to_owned()))?;
     let probability_floor = plan.probability_floor()?;
     let loras = std::mem::take(&mut request.target_loras);
     let control_vector = request.target_control_vector;
@@ -852,7 +880,7 @@ fn generate_speculative_inner(
     }
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "native speculative lowering receives every prevalidated mechanic explicitly"
 )]
@@ -953,7 +981,7 @@ fn speculative_parts<'borrow, 'model>(
     )
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "aggregate checkpoint validation binds every independently supplied mechanic"
 )]
@@ -1033,7 +1061,31 @@ fn validate_checkpoint_request(
     })
 }
 
-#[allow(
+fn capture_causal_states(
+    target: &mut Session<'_>,
+    draft: &mut Session<'_>,
+) -> Result<(StateSnapshot, StateSnapshot), Error> {
+    let target_state = target.capture_envelope_state()?;
+    let draft_state = draft.capture_envelope_state()?;
+    if target_state.tokens() != draft_state.tokens()
+        || target_state.receipt().position != draft_state.receipt().position
+    {
+        return Err(Error::Poisoned(
+            "target and draft checkpoints have different causal lineage".to_owned(),
+        ));
+    }
+    Ok((target_state, draft_state))
+}
+
+fn completed_boundaries(prior_boundaries: u64, boundaries: usize) -> Result<u64, Error> {
+    prior_boundaries
+        .checked_add(u64::try_from(boundaries).map_err(|_out_of_range| {
+            Error::Invalid("speculation boundary count exceeds u64".to_owned())
+        })?)
+        .ok_or_else(|| Error::Invalid("completed speculation boundaries overflowed".to_owned()))
+}
+
+#[expect(
     clippy::too_many_arguments,
     reason = "checkpoint construction binds every independent continuation component"
 )]
@@ -1057,23 +1109,12 @@ fn finish_speculative_execution(
     let implementation_state = implementation_state.ok_or_else(|| {
         Error::Poisoned("checkpoint capture omitted speculative implementation state".to_owned())
     })?;
-    let implementation_state_bytes = u64::try_from(implementation_state.len())
-        .map_err(|_| Error::Native("speculative implementation state exceeds u64".to_owned()))?;
-    let target_state = target.capture_envelope_state()?;
-    let draft_state = draft.capture_envelope_state()?;
-    if target_state.tokens() != draft_state.tokens()
-        || target_state.receipt().position != draft_state.receipt().position
-    {
-        return Err(Error::Poisoned(
-            "target and draft checkpoints have different causal lineage".to_owned(),
-        ));
-    }
-    let completed = prior_boundaries
-        .checked_add(
-            u64::try_from(run.output.boundaries.len())
-                .map_err(|_| Error::Invalid("speculation boundary count exceeds u64".to_owned()))?,
-        )
-        .ok_or_else(|| Error::Invalid("completed speculation boundaries overflowed".to_owned()))?;
+    let implementation_state_bytes =
+        u64::try_from(implementation_state.len()).map_err(|_out_of_range| {
+            Error::Native("speculative implementation state exceeds u64".to_owned())
+        })?;
+    let (target_state, draft_state) = capture_causal_states(target, draft)?;
+    let completed = completed_boundaries(prior_boundaries, run.output.boundaries.len())?;
     let generation_identity = generation.digest()?;
     let stop_tail_identity =
         Digest::of_bytes("speculative-checkpoint-stop-tail-v1", &run.stop_tail);
@@ -1138,7 +1179,7 @@ fn finish_speculative_execution(
     })
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "fail-before-allocation validation audits every checkpoint component in one sequence"
 )]
@@ -1232,8 +1273,10 @@ fn validate_continuation_request(
     }
     target.validate_tokens(checkpoint.target.tokens())?;
     draft.validate_tokens(checkpoint.draft.tokens())?;
-    let implementation_state_bytes = u64::try_from(checkpoint.implementation_state.len())
-        .map_err(|_| Error::Incompatible("speculative state size exceeds u64".to_owned()))?;
+    let implementation_state_bytes =
+        u64::try_from(checkpoint.implementation_state.len()).map_err(|_out_of_range| {
+            Error::Incompatible("speculative state size exceeds u64".to_owned())
+        })?;
     if checkpoint.implementation_state.is_empty()
         || checkpoint.receipt.implementation_state_bytes != implementation_state_bytes
         || checkpoint.receipt.implementation_state
@@ -1334,7 +1377,7 @@ fn validate_request(
         draft.native.is_recurrent() || draft.native.is_hybrid(),
     )?;
     let prompt = u64::try_from(request.prompt.len())
-        .map_err(|_| Error::Invalid("prompt length exceeds u64".to_owned()))?;
+        .map_err(|_out_of_range| Error::Invalid("prompt length exceeds u64".to_owned()))?;
     let required_context = prompt
         .checked_add(u64::from(request.generation.max_tokens))
         .and_then(|value| value.checked_add(u64::from(request.speculation.maximum_draft_tokens)))
@@ -1416,7 +1459,7 @@ fn validate_eagle_layer_ids(
         )));
     }
     for &layer in layer_ids {
-        let layer = u32::try_from(layer).map_err(|_| {
+        let layer = u32::try_from(layer).map_err(|_out_of_range| {
             Error::Incompatible(
                 "EAGLE-3 draft metadata contains a negative target layer".to_owned(),
             )
@@ -1717,7 +1760,7 @@ enum SpeculativeRunOutcome {
     PrefillStopped(Box<SpeculativePrefillStoppedOutput>),
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "the operation keeps target authority, callback order, rollback, and receipt commit in one auditable loop"
@@ -1840,11 +1883,12 @@ fn run_backend(
     }
 
     while let Some(current) = pending.take() {
-        let boundary_index = u64::try_from(boundaries.len())
-            .map_err(|_| Error::Invalid("speculation boundary count exceeds u64".to_owned()))?;
+        let boundary_index = u64::try_from(boundaries.len()).map_err(|_out_of_range| {
+            Error::Invalid("speculation boundary count exceeds u64".to_owned())
+        })?;
         let start_position = *target.position;
         let n_past = i32::try_from(start_position)
-            .map_err(|_| Error::Invalid("target position exceeds i32".to_owned()))?;
+            .map_err(|_out_of_range| Error::Invalid("target position exceeds i32".to_owned()))?;
         begin_activation(
             draft.activation.as_ref(),
             ActivationPhaseV1::Draft,
@@ -1853,10 +1897,9 @@ fn run_backend(
         )?;
         let remaining = generation
             .max_tokens
-            .checked_sub(
-                u32::try_from(output_tokens.len())
-                    .map_err(|_| Error::Invalid("generated token count exceeds u32".to_owned()))?,
-            )
+            .checked_sub(u32::try_from(output_tokens.len()).map_err(|_out_of_range| {
+                Error::Invalid("generated token count exceeds u32".to_owned())
+            })?)
             .ok_or_else(|| Error::Invalid("generated token accounting underflowed".to_owned()))?;
         let native_drafts = if remaining > 1 {
             match backend.draft(n_past, LlamaToken::new(current.token.get())) {
@@ -1910,8 +1953,9 @@ fn run_backend(
         }
 
         if !proposed.is_empty() {
-            let rollback_position = u32::try_from(start_position)
-                .map_err(|_| Error::Invalid("draft rollback position exceeds u32".to_owned()))?;
+            let rollback_position = u32::try_from(start_position).map_err(|_out_of_range| {
+                Error::Invalid("draft rollback position exceeds u32".to_owned())
+            })?;
             match backend.clear_draft(rollback_position) {
                 Ok(true) => {}
                 Ok(false) => {
@@ -1976,8 +2020,9 @@ fn run_backend(
         }
 
         while decision_error.is_none() && boundary_finish.is_none() {
-            let generated = u32::try_from(output_tokens.len())
-                .map_err(|_| Error::Invalid("generated token count exceeds u32".to_owned()))?;
+            let generated = u32::try_from(output_tokens.len()).map_err(|_out_of_range| {
+                Error::Invalid("generated token count exceeds u32".to_owned())
+            })?;
             if generated >= generation.max_tokens {
                 boundary_finish = Some(GenerationFinish::TokenLimit);
                 break;
@@ -1993,8 +2038,9 @@ fn run_backend(
                     break;
                 }
             }
-            let logits_index = i32::try_from(accepted)
-                .map_err(|_| Error::Invalid("verification row exceeds i32".to_owned()))?;
+            let logits_index = i32::try_from(accepted).map_err(|_out_of_range| {
+                Error::Invalid("verification row exceeds i32".to_owned())
+            })?;
             let step = generated;
             let sampled = match sample_candidate(
                 backend.target_context(),
@@ -2060,15 +2106,17 @@ fn run_backend(
         }
 
         let final_position = *target.position;
-        let proposed_count = u64::try_from(proposed.len())
-            .map_err(|_| Error::Invalid("proposed token count exceeds u64".to_owned()))?;
+        let proposed_count = u64::try_from(proposed.len()).map_err(|_out_of_range| {
+            Error::Invalid("proposed token count exceeds u64".to_owned())
+        })?;
         let evaluated_end = start_position
             .checked_add(1)
             .and_then(|value| value.checked_add(proposed_count))
             .ok_or_else(|| Error::Invalid("verification position overflowed".to_owned()))?;
         if final_position < evaluated_end {
-            let rollback_position = u32::try_from(final_position)
-                .map_err(|_| Error::Invalid("rollback position exceeds u32".to_owned()))?;
+            let rollback_position = u32::try_from(final_position).map_err(|_out_of_range| {
+                Error::Invalid("rollback position exceeds u32".to_owned())
+            })?;
             let target_rollback = backend.clear_target(rollback_position);
             let draft_rollback = backend.clear_draft(rollback_position);
             if !matches!(target_rollback, Ok(true)) || !matches!(draft_rollback, Ok(true)) {
@@ -2082,8 +2130,9 @@ fn run_backend(
             }
         }
         if !proposed.is_empty() {
-            let accepted_native = u16::try_from(accepted)
-                .map_err(|_| Error::Invalid("accepted token count exceeds u16".to_owned()))?;
+            let accepted_native = u16::try_from(accepted).map_err(|_out_of_range| {
+                Error::Invalid("accepted token count exceeds u16".to_owned())
+            })?;
             if let Err(error) = backend.accept(accepted_native) {
                 target.poison(&error);
                 draft.poison(&error);
@@ -2106,8 +2155,9 @@ fn run_backend(
         if let Some(active) = draft.activation.as_mut() {
             telemetry.extend(active.resolve_provisional(final_position)?);
         }
-        let accepted_u32 = u32::try_from(accepted)
-            .map_err(|_| Error::Invalid("accepted token count exceeds u32".to_owned()))?;
+        let accepted_u32 = u32::try_from(accepted).map_err(|_out_of_range| {
+            Error::Invalid("accepted token count exceeds u32".to_owned())
+        })?;
         boundaries.push(SpeculationBoundaryReceiptV1::from_tokens(
             speculation,
             plan_identity.clone(),
@@ -2152,10 +2202,12 @@ fn run_backend(
     let generation_receipt = GenerationReceipt {
         plan: generation.digest()?,
         initial_position,
-        admitted_tokens: u32::try_from(output_tokens.len())
-            .map_err(|_| Error::Invalid("generated token count exceeds u32".to_owned()))?,
-        admitted_bytes: u64::try_from(output_bytes.len())
-            .map_err(|_| Error::Invalid("generated byte count exceeds u64".to_owned()))?,
+        admitted_tokens: u32::try_from(output_tokens.len()).map_err(|_out_of_range| {
+            Error::Invalid("generated token count exceeds u32".to_owned())
+        })?,
+        admitted_bytes: u64::try_from(output_bytes.len()).map_err(|_out_of_range| {
+            Error::Invalid("generated byte count exceeds u64".to_owned())
+        })?,
         final_position: *target.position,
         finish,
         transform_receipt,
@@ -2189,10 +2241,6 @@ fn run_backend(
     )))
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "target and draft chunk admission plus cooperative accounting stay adjacent"
-)]
 /// One completed speculative prefill plus the batch-relative logits row of the
 /// final decoded chunk.
 ///
@@ -2205,7 +2253,7 @@ struct SpeculativePrefill {
     final_logits_index: Option<i32>,
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "chunk admission, both-side activation, and monitor control flow remain one auditable loop"
 )]
@@ -2216,8 +2264,9 @@ fn prefill(
     prompt: &[TokenId],
     mut monitor: Option<&mut PrefillMonitor>,
 ) -> Result<SpeculativePrefill, Error> {
-    let requested_tokens = u64::try_from(prompt.len())
-        .map_err(|_| Error::Invalid("speculative prefill token count exceeds u64".to_owned()))?;
+    let requested_tokens = u64::try_from(prompt.len()).map_err(|_out_of_range| {
+        Error::Invalid("speculative prefill token count exceeds u64".to_owned())
+    })?;
     let mut progress = PrefillProgress {
         initial_position: *target.position,
         requested_tokens,
@@ -2238,7 +2287,7 @@ fn prefill(
         .is_some_and(ActivationController::has_last_prefill_capture);
     let isolate_last = target_isolates || draft_isolates;
     let chunk_limit = usize::try_from(target.options.batch_size.min(draft.options.batch_size))
-        .map_err(|_| Error::Invalid("prefill batch size exceeds usize".to_owned()))?;
+        .map_err(|_out_of_range| Error::Invalid("prefill batch size exceeds usize".to_owned()))?;
     let prefix_end = if isolate_last {
         prompt.len().saturating_sub(1)
     } else {
@@ -2268,10 +2317,9 @@ fn prefill(
         let final_chunk = end == prompt.len();
         let mut batch = build_prefill_batch(*target.position, chunk, final_chunk)?;
         if final_chunk {
-            final_logits_index = Some(
-                i32::try_from(chunk.len().saturating_sub(1))
-                    .map_err(|_| Error::Invalid("prefill logits row exceeds i32".to_owned()))?,
-            );
+            final_logits_index = Some(i32::try_from(chunk.len().saturating_sub(1)).map_err(
+                |_out_of_range| Error::Invalid("prefill logits row exceeds i32".to_owned()),
+            )?);
         }
         begin_activation(
             target.activation.as_ref(),
@@ -2307,8 +2355,9 @@ fn prefill(
             return Err(error);
         }
         append_causal_slice(target, draft, chunk)?;
-        let chunk_tokens = u64::try_from(chunk.len())
-            .map_err(|_| Error::Invalid("speculative prefill chunk exceeds u64".to_owned()))?;
+        let chunk_tokens = u64::try_from(chunk.len()).map_err(|_out_of_range| {
+            Error::Invalid("speculative prefill chunk exceeds u64".to_owned())
+        })?;
         progress.admitted_tokens = progress
             .admitted_tokens
             .checked_add(chunk_tokens)
@@ -2355,12 +2404,12 @@ fn build_prefill_batch(
     let mut batch = LlamaBatch::new(tokens.len(), 1);
     for (offset, token) in tokens.iter().enumerate() {
         let offset_u64 = u64::try_from(offset)
-            .map_err(|_| Error::Invalid("prefill offset exceeds u64".to_owned()))?;
+            .map_err(|_out_of_range| Error::Invalid("prefill offset exceeds u64".to_owned()))?;
         let native_position = position
             .checked_add(offset_u64)
             .ok_or_else(|| Error::Invalid("prefill position overflowed".to_owned()))?;
         let native_position = i32::try_from(native_position)
-            .map_err(|_| Error::Invalid("prefill position exceeds i32".to_owned()))?;
+            .map_err(|_out_of_range| Error::Invalid("prefill position exceeds i32".to_owned()))?;
         batch
             .add(
                 LlamaToken::new(token.get()),
@@ -2384,13 +2433,15 @@ fn build_verify_batch(
         .ok_or_else(|| Error::Invalid("verification batch capacity overflowed".to_owned()))?;
     let mut batch = LlamaBatch::new(capacity, 1);
     for (offset, token) in std::iter::once(&pending).chain(proposed).enumerate() {
-        let offset = u64::try_from(offset)
-            .map_err(|_| Error::Invalid("verification offset exceeds u64".to_owned()))?;
+        let offset = u64::try_from(offset).map_err(|_out_of_range| {
+            Error::Invalid("verification offset exceeds u64".to_owned())
+        })?;
         let position = position
             .checked_add(offset)
             .ok_or_else(|| Error::Invalid("verification position overflowed".to_owned()))?;
-        let position = i32::try_from(position)
-            .map_err(|_| Error::Invalid("verification position exceeds i32".to_owned()))?;
+        let position = i32::try_from(position).map_err(|_out_of_range| {
+            Error::Invalid("verification position exceeds i32".to_owned())
+        })?;
         batch
             .add(LlamaToken::new(token.get()), position, &[0], true)
             .map_err(native)?;
@@ -2432,7 +2483,7 @@ fn sample_candidate(
     let mut logits = catch_unwind(AssertUnwindSafe(|| {
         context.get_logits_ith(logits_index).to_vec()
     }))
-    .map_err(|_| Error::Native("llama.cpp logits row was unavailable".to_owned()))?;
+    .map_err(|_panicked| Error::Native("llama.cpp logits row was unavailable".to_owned()))?;
     if let Some(active) = pipeline {
         active.apply_to_vocabulary(step, history, &mut logits)?;
     }
@@ -2440,8 +2491,9 @@ fn sample_candidate(
         .into_iter()
         .enumerate()
         .map(|(index, logit)| {
-            let token = i32::try_from(index)
-                .map_err(|_| Error::Native("vocabulary token ID overflowed".to_owned()))?;
+            let token = i32::try_from(index).map_err(|_out_of_range| {
+                Error::Native("vocabulary token ID overflowed".to_owned())
+            })?;
             Ok(LlamaTokenData::new(LlamaToken::new(token), logit, 0.0))
         })
         .collect::<Result<Vec<_>, Error>>()?;
@@ -2460,7 +2512,7 @@ fn sample_candidate(
 
 pub(crate) fn clone_sampler(sampler: &LlamaSampler) -> Result<LlamaSampler, Error> {
     catch_unwind(AssertUnwindSafe(|| sampler.clone_sampler()))
-        .map_err(|_| Error::Native("native sampler clone panicked".to_owned()))
+        .map_err(|_panicked| Error::Native("native sampler clone panicked".to_owned()))
 }
 
 fn begin_activation(
@@ -2530,7 +2582,7 @@ fn append_causal_slice(
     tokens: &[TokenId],
 ) -> Result<(), Error> {
     let count = u64::try_from(tokens.len())
-        .map_err(|_| Error::Invalid("causal token count exceeds u64".to_owned()))?;
+        .map_err(|_out_of_range| Error::Invalid("causal token count exceeds u64".to_owned()))?;
     let target_position = target
         .position
         .checked_add(count)
@@ -2582,8 +2634,9 @@ fn stop_finish(plan: &GenerationPlan, output: &[u8]) -> Result<Option<Generation
         return Ok(None);
     };
     Ok(Some(GenerationFinish::StopSequence {
-        index: u32::try_from(index)
-            .map_err(|_| Error::Invalid("stop sequence index exceeds u32".to_owned()))?,
+        index: u32::try_from(index).map_err(|_out_of_range| {
+            Error::Invalid("stop sequence index exceeds u32".to_owned())
+        })?,
     }))
 }
 

@@ -10,6 +10,7 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+publish = ["crates-io"]
 documentation = "https://docs.rs/logit-loom-llamacpp"
 readme = "README.md"
 keywords = ["llama", "llm", "logits", "inference", "steering"]

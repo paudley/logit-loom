@@ -85,7 +85,7 @@ pub fn qualify_tokenizer_oracle(
             )));
         }
         source_bytes = source_bytes
-            .checked_add(u64::try_from(case.source.len()).map_err(|_| {
+            .checked_add(u64::try_from(case.source.len()).map_err(|_out_of_range| {
                 TokenizationError::Bound {
                     field: "oracle source bytes",
                     limit: MAX_ROW_BYTES,
@@ -95,12 +95,12 @@ pub fn qualify_tokenizer_oracle(
                 TokenizationError::Invalid("oracle source-byte accounting overflowed".to_owned())
             })?;
         tokens = tokens
-            .checked_add(
-                u64::try_from(actual.len()).map_err(|_| TokenizationError::Bound {
+            .checked_add(u64::try_from(actual.len()).map_err(|_out_of_range| {
+                TokenizationError::Bound {
                     field: "oracle tokens",
                     limit: crate::MAX_TOKENS_PER_ROW,
-                })?,
-            )
+                }
+            })?)
             .ok_or_else(|| {
                 TokenizationError::Invalid("oracle token accounting overflowed".to_owned())
             })?;
@@ -115,7 +115,7 @@ pub fn qualify_tokenizer_oracle(
     Ok(TokenizationOracleReceipt {
         tokenizer: tokenizer_identity,
         policy: policy_identity,
-        cases: u32::try_from(cases.len()).map_err(|_| TokenizationError::Bound {
+        cases: u32::try_from(cases.len()).map_err(|_out_of_range| TokenizationError::Bound {
             field: "oracle cases",
             limit: MAX_BULK_ROWS,
         })?,

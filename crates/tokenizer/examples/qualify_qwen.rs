@@ -8,6 +8,8 @@
 //! reproduced; protocol tokens such as `<|im_start|>` are not tokenized from
 //! text by the chat encoding, so only the content segments are checked.
 
+#![expect(clippy::print_stdout, reason = "this example prints its result")]
+
 use std::error::Error;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -72,7 +74,7 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         .next()
         .ok_or("usage: qualify_qwen TOKENIZER_JSON MODEL_BLAKE3")?
         .into_string()
-        .map_err(|_| "model digest must be UTF-8")?;
+        .map_err(|_not_utf8| "model digest must be UTF-8")?;
     if arguments.next().is_some() {
         return Err("usage: qualify_qwen TOKENIZER_JSON MODEL_BLAKE3".into());
     }
@@ -123,7 +125,7 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             .transpose()?,
         legacy_identity: logit_loom_tokenizer::ExactTokenizer::identity(&ranked).clone(),
         identity: logit_loom_tokenizer::ExactTokenizer::identity_v2(&ranked)
-            .expect("Qwen adapter always exposes split identity")
+            .ok_or("the Qwen adapter exposes no split identity")?
             .clone(),
         ordinary_text,
         configured_specials,

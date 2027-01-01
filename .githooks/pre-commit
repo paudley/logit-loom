@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+exec make precommit

@@ -135,7 +135,7 @@ impl<'a> InputBuffer<'a> {
     pub fn new(specification: &'a BufferSpec, bytes: &'a [u8]) -> Result<Self, CoreError> {
         specification.validate()?;
         let actual = u64::try_from(bytes.len())
-            .map_err(|_| CoreError::invalid("executor input length", "exceeds u64"))?;
+            .map_err(|_out_of_range| CoreError::invalid("executor input length", "exceeds u64"))?;
         if actual != specification.byte_length {
             return Err(CoreError::invalid(
                 "executor input length",
@@ -149,11 +149,13 @@ impl<'a> InputBuffer<'a> {
     }
 
     /// Returns exact validated metadata.
+    #[must_use]
     pub const fn specification(&self) -> &BufferSpec {
         self.specification
     }
 
     /// Returns the readable bytes.
+    #[must_use]
     pub const fn bytes(&self) -> &[u8] {
         self.bytes
     }
@@ -176,7 +178,7 @@ impl<'a> OutputBuffer<'a> {
     pub fn new(specification: &'a BufferSpec, bytes: &'a mut [u8]) -> Result<Self, CoreError> {
         specification.validate()?;
         let actual = u64::try_from(bytes.len())
-            .map_err(|_| CoreError::invalid("executor output length", "exceeds u64"))?;
+            .map_err(|_out_of_range| CoreError::invalid("executor output length", "exceeds u64"))?;
         if actual != specification.byte_length {
             return Err(CoreError::invalid(
                 "executor output length",
@@ -191,6 +193,7 @@ impl<'a> OutputBuffer<'a> {
     }
 
     /// Returns exact validated metadata.
+    #[must_use]
     pub const fn specification(&self) -> &BufferSpec {
         self.specification
     }
@@ -217,11 +220,13 @@ impl<'a> OutputBuffer<'a> {
     }
 
     /// Returns the exact initialized prefix length.
+    #[must_use]
     pub const fn written(&self) -> usize {
         self.written
     }
 
     /// Returns the initialized prefix.
+    #[must_use]
     pub fn initialized(&self) -> &[u8] {
         &self.bytes[..self.written]
     }

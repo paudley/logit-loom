@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#![expect(
+    clippy::print_stderr,
+    reason = "this command prints its result and its errors for a person"
+)]
+
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},

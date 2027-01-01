@@ -115,9 +115,8 @@ that otherwise-out-of-range index only for the exact `gpt-oss` architecture
 profile. Missing target or draft extraction output returns a native process
 failure instead of aborting the host process.
 
-The successor was merged upstream in
-[`eugenehp/llama-cpp-rs#301`](https://github.com/eugenehp/llama-cpp-rs/pull/301)
-and released to crates.io, satisfying the adapter's registry-publication gate.
+The successor is part of the upstream `eugenehp/llama-cpp-rs` release on
+crates.io, which satisfies the adapter's registry-publication gate.
 The release check continues to reject path and Git sources. Changing the
 binding source, llama.cpp revision, graph-selector profile, decode hooks, or
 speculative-state envelope is a reviewed compatibility event: compile the
