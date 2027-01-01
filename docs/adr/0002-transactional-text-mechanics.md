@@ -11,8 +11,7 @@
 - Current build identities bind both declared registry pins or the paired
   binding provider's source and patch set. The pins and build metadata are in the
   [compatibility policy](../compatibility.md).
-- Merged upstream review:
-  [`eugenehp/llama-cpp-rs#301`](https://github.com/eugenehp/llama-cpp-rs/pull/301)
+- Upstream binding: `eugenehp/llama-cpp-rs`
 - Delivery order: before ADR 0003
 
 ## Context

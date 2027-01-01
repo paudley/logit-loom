@@ -15,6 +15,11 @@ include breaking API changes.
 
 ### Changed
 
+- Public types of the `logit-loom`, `logit-loom-llamacpp`,
+  `logit-loom-runtime` and `logit-loom-tokenizer` crates implement `Debug`.
+  The output omits prompts, callbacks and cache keys.
+- The repository selects the nightly compiler for its gates and checks the
+  minimum supported Rust version in a job of its own.
 - The lockfile holds the newest compatible dependency versions. `tokenizers`
   stays at `0.23.2`, because its later release has no source offsets.
 
@@ -283,8 +288,8 @@ carry an older identity.
   `2988060a4338a5dcd94721c964a8e87003c1ac8b` (ggml `d25b121c`) instead of
   `ea4e566c` (ggml `eced84c8`). Every patch is ported; the companion ABI
   header is unchanged. Three patches are new: `upstream-parity-v23`,
-  `sealed-sources-v23` and `igpu-capacity-v23` (a backport of upstream
-  PR #2124). The adapter now requires the new upstream commit, and the Krea
+  `sealed-sources-v23` and `igpu-capacity-v23` (a backport of the
+  unmerged upstream commit `cdc66779`). The adapter now requires the new upstream commit, and the Krea
   activation implementation digest changes with the ported v6 patch bytes.
   Both upstream trees are vendored as plain-file exports under
   `native/stable-diffusion.cpp/upstream/`; `scripts/prepare-sdcpp.sh` no
@@ -558,9 +563,7 @@ carry an older identity.
   source revision `f1c5dd05906a11aee5c2eaf1265851bf29752d67`, carrying llama.cpp
   `221f0f6356efe2260023208365705ec5d5a7c8f5` (`b10235`); source builds no
   longer require an adjacent checkout or Git dependency.
-- The binding successor was merged upstream as
-  [`eugenehp/llama-cpp-rs#301`](https://github.com/eugenehp/llama-cpp-rs/pull/301);
-  its 0.5.0 registry publication satisfies the adapter packaging gate.
+- The binding successor is part of upstream `eugenehp/llama-cpp-rs`; its 0.5.0 registry publication satisfies the adapter packaging gate.
 - The successor binding validates speculative context shape and lifecycle,
   bounds copied prompt/state data, admits the `gpt-oss` EAGLE-3 v3 terminal
   extraction site, and converts missing EAGLE extraction output and C++

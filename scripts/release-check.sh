@@ -34,12 +34,7 @@ if ! cmp -s "${canonical_krea_patch}" "${packaged_krea_patch}"; then
     exit 1
 fi
 
-cargo run --quiet --locked -p logit-loom-xtask -- models check
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --all-targets --locked
-cargo test --workspace --doc --locked
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+make portable test doc
 
 package_flags=(--locked)
 if [[ "${allow_dirty}" == true ]]; then

@@ -6,6 +6,12 @@
 //! contract reads its recorded text and writes the same bytes again. The
 //! values exercise the encoding and need not pass a contract's validation.
 
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed case names its contract and its recorded text"
+)]
+
 use logit_loom_core::Digest;
 use logit_loom_tokenizer as contracts;
 use serde::{Serialize, de::DeserializeOwned};
@@ -40,6 +46,7 @@ macro_rules! recorded {
 
 #[test]
 #[rustfmt::skip]
+#[expect(clippy::too_many_lines, reason = "the body is a table of recorded text")]
 fn each_contract_reads_and_writes_its_recorded_bytes() {
     recorded! {
         BatchCandidate [

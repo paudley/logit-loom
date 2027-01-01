@@ -341,7 +341,8 @@ explicitly supplied local model and backend feature.
 The minimum supported Rust version is 1.101.0.
 
 ```sh
-make check
+make portable
+make test
 make doc
 make package-list
 ```

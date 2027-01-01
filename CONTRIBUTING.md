@@ -28,9 +28,15 @@ corresponding platform SDK.
 git clone https://github.com/paudley/logit-loom.git
 cd logit-loom
 make check-core
-make check
+make portable
+make test
 make doc
 ```
+
+The gates use the nightly compiler that `rust-toolchain.toml` selects, and
+`cargo-deny`. Maintainers install the commit hook with
+`git config core.hooksPath .githooks`. Its `make precommit` also runs the
+maintainers' `prose-check` and `text-check` on staged documents.
 
 The ordinary suite compiles native code but does not load or execute a model.
 Use a backend feature explicitly when building an application, for example:

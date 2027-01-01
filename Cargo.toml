@@ -32,11 +32,9 @@ libloading = "0.9.1"
 logit-loom = { version = "=0.3.0", path = "crates/loom" }
 logit-loom-core = { version = "=0.3.0", path = "crates/core" }
 logit-loom-diffusion = { version = "=0.3.0", path = "crates/diffusion" }
-logit-loom-diffusion-sdcpp = { version = "=0.3.0", path = "crates/diffusion-sdcpp" }
 logit-loom-executor = { version = "=0.3.0", path = "crates/executor" }
 logit-loom-llamacpp = { version = "=0.3.0", path = "crates/llamacpp" }
 logit-loom-models = { version = "=0.3.0", path = "models" }
-logit-loom-tokenizer = { version = "=0.3.0", path = "crates/tokenizer" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
 sha2 = "0.11.3"

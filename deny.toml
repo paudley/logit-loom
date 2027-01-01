@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+[bans]
+multiple-versions = "deny"
+# Each entry names an older version and the packages that hold it. An entry
+# leaves when no package needs that version.
+skip = [
+    { crate = "base64@0.13.1", reason = "spm_precompiled, which tokenizers brings" },
+    { crate = "getrandom@0.2.17", reason = "ring, which the llama.cpp build brings" },
+    { crate = "getrandom@0.3.4", reason = "rand_core and tokenizers" },
+    { crate = "libloading@0.8.9", reason = "clang-sys, which bindgen brings" },
+    { crate = "r-efi@5.3.0", reason = "getrandom 0.3.4" },
+    { crate = "syn@2.0.119", reason = "the derive macros that tokenizers and the Windows bindings bring" },
+    { crate = "windows-link@0.2.1", reason = "libloading, chrono and windows-sys 0.61.2" },
+    { crate = "windows-sys@0.52.0", reason = "ring, which the llama.cpp build brings" },
+    { crate = "windows-sys@0.61.2", reason = "errno and winreg" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

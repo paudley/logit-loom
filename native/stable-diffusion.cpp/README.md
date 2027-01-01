@@ -245,7 +245,7 @@ version is unchanged; only the reported upstream commit differs.
   `read_outputs` hook while the graph's buffers are still allocated.
 - Upstream now skips a zero-length Euler step without evaluating the model;
   the step callback still observes it, so every schedule index is reported.
-- The `native-errors-v9` logger hunk is dropped: upstream `b8248a8` (#2002)
+- The `native-errors-v9` logger hunk is dropped: upstream `b8248a8`
   formats log messages without the 4 KiB truncation it fixed.
 - `vae-tiling-v20` is kept although upstream `b68d586`, `97d932b` and
   `ce95c09` added a tiling retry without `auto_fit`: that retry's tiles depend
@@ -260,8 +260,7 @@ version is unchanged; only the reported upstream commit differs.
   upstream checks every model file's size and mtime before each execution
   and can reload evicted weights from their paths, and those descriptors are
   closed once the context exists.
-- `igpu-capacity-v23` backports upstream PR #2124 (open, head
-  `cdc66779`, issue #2022): a wrapped Vulkan free-memory report on an
+- `igpu-capacity-v23` backports the unmerged upstream commit `cdc66779`: a wrapped Vulkan free-memory report on an
   integrated GPU falls back to tracked residency instead of reporting zero.
 - `page-release-v24` makes the loader release the page cache of each tensor's
   file range once the tensor is uploaded. On the buffered (non-mmap, non-zip)
