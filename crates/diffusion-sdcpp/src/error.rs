@@ -127,7 +127,7 @@ impl thin_rust_error::StructuredError for Error {
         Cancelled => "cancelled" {},
         Poisoned(reason) => "poisoned" { "reason" => Message(reason) },
         Callback(reason) => "callback" { "reason" => Message(reason) },
-        Allocation { what, bytes } => "allocation" { "what" => Code(what), "bytes" => ByteCount(u128::from(*bytes)) },
+        Allocation { what, bytes } => "allocation" { "what" => Text(what), "bytes" => ByteCount(u128::from(*bytes)) },
         Output(reason) => "output" { "reason" => Message(reason) },
     }
 }

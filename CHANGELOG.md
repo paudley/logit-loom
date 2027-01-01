@@ -17,8 +17,11 @@ include breaking API changes.
 
 ### Changed
 
-- Hashes, hexadecimal text and errors come from the thin-rust crates. Digests,
-  error messages, source chains and `From` conversions stay the same.
+- Hashes, hexadecimal text and errors come from the thin-rust crates. Contract
+  digests, error messages, source chains and `From` conversions stay the same.
+- The backend and speculation identities include the adapter version, so they
+  change with this release. Regenerate checkpoints and plans that carry an older
+  identity.
 - Public types of the `logit-loom`, `logit-loom-llamacpp`,
   `logit-loom-runtime` and `logit-loom-tokenizer` crates implement `Debug`.
   The output omits prompts, callbacks and cache keys.

@@ -9,7 +9,7 @@ use std::error::Error as StdError;
 use std::io;
 
 use logit_loom::{CoreError, ObserverError, PipelineError, PrefillObserverError};
-use logit_loom_llamacpp::Error;
+use logit_loom_llamacpp::{ByteFeedbackError, Error, StructuredValidatorError};
 
 fn shows(error: &dyn StdError, message: &str, source: Option<&str>) {
     assert_eq!(error.to_string(), message);
@@ -18,6 +18,15 @@ fn shows(error: &dyn StdError, message: &str, source: Option<&str>) {
         source,
         "source of {message}"
     );
+}
+
+#[test]
+fn callback_errors_show_their_message() {
+    fn public(error: &(impl StdError + thin_rust_error::StructuredError), message: &str) {
+        shows(error, message, None);
+    }
+    public(&ByteFeedbackError::new("a {b}"), "a {b}");
+    public(&StructuredValidatorError::new("schema"), "schema");
 }
 
 #[test]

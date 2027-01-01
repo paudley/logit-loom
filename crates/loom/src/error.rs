@@ -178,7 +178,7 @@ impl thin_rust_error::StructuredError for PipelineError {
         UnexpectedAdmission => "unexpected-admission" {},
         AdmissionPending => "admission-pending" {},
         InvalidCandidates(reason) => "invalid-candidates" { "reason" => Message(reason) },
-        AccountingOverflow(counter) => "accounting-overflow" { "counter" => Code(counter) },
-        Callback { stage, failure } => "callback" { "stage" => Unsigned(*stage as u128), "failure" => Cause(failure) },
+        AccountingOverflow(counter) => "accounting-overflow" { "counter" => Text(counter) },
+        Callback { stage, failure } => "callback" { "stage" => Unsigned(*stage as u128), "failure" => Record(failure) },
     }
 }
