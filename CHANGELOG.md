@@ -8,6 +8,16 @@ include breaking API changes.
 
 ## [Unreleased]
 
+### Added
+
+- Each crate with serialized contracts holds a test of their recorded JSON
+  bytes. A change of these bytes changes the digests that hash them.
+
+### Changed
+
+- The lockfile holds the newest compatible dependency versions. `tokenizers`
+  stays at `0.23.2`, because its later release has no source offsets.
+
 ## [0.3.0] - 2026-12-28
 
 Update the workspace dependencies, including the llama.cpp bindings. Keep
