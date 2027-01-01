@@ -2,6 +2,7 @@
 
 //! Repository-local maintenance commands.
 
+#![forbid(unsafe_code)]
 #![expect(
     clippy::print_stdout,
     clippy::print_stderr,

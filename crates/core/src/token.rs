@@ -33,6 +33,7 @@ impl TokenId {
     }
 
     /// Returns the backend-native integer representation.
+    #[must_use]
     pub const fn get(self) -> i32 {
         self.0
     }
@@ -100,6 +101,7 @@ impl CandidateMode {
     }
 
     /// Returns the sparse bound, or `None` for full-vocabulary exposure.
+    #[must_use]
     pub const fn sparse_limit(self) -> Option<u32> {
         match self {
             Self::FullVocabulary => None,

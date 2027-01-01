@@ -58,6 +58,7 @@ pub struct LoraSession<'scope, 'model> {
 
 impl<'model> LoraSession<'_, 'model> {
     /// Returns the successful application receipt.
+    #[must_use]
     pub const fn applied_receipt(&self) -> &SteeringReceipt {
         self.inner.applied_receipt()
     }
@@ -188,6 +189,7 @@ pub struct ControlVectorSession<'scope, 'model> {
 
 impl<'model> ControlVectorSession<'_, 'model> {
     /// Returns the successful application receipt.
+    #[must_use]
     pub const fn applied_receipt(&self) -> &SteeringReceipt {
         self.inner.applied_receipt()
     }

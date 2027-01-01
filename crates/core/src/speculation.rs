@@ -40,6 +40,7 @@ pub enum SpeculationActivationPolicyV1 {
 
 impl SpeculationActivationPolicyV1 {
     /// Returns the selected target-program identity.
+    #[must_use]
     pub const fn target_program(&self) -> Option<&Digest> {
         match self {
             Self::None => None,
@@ -49,6 +50,7 @@ impl SpeculationActivationPolicyV1 {
     }
 
     /// Returns the independently selected draft-program identity.
+    #[must_use]
     pub const fn draft_program(&self) -> Option<&Digest> {
         match self {
             Self::SeparateDraftProgram { draft_program, .. } => Some(draft_program),

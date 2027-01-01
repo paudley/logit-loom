@@ -350,6 +350,7 @@ impl ScalePoint {
     }
 
     /// Returns the exact scale.
+    #[must_use]
     pub fn scale(self) -> f32 {
         f32::from_bits(self.scale_bits)
     }
@@ -552,11 +553,13 @@ pub struct ImageExecutionPlan {
 
 impl ImageExecutionPlan {
     /// Returns the exact guidance scale.
+    #[must_use]
     pub fn guidance_scale(&self) -> f32 {
         f32::from_bits(self.guidance_scale_bits)
     }
 
     /// Returns the exact source-image strength.
+    #[must_use]
     pub fn strength(&self) -> f32 {
         f32::from_bits(self.strength_bits)
     }

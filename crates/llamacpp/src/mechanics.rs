@@ -50,16 +50,19 @@ impl std::fmt::Debug for OrdinaryTextMechanicsSnapshot {
 
 impl OrdinaryTextMechanicsSnapshot {
     /// Returns the opaque target-context state.
+    #[must_use]
     pub const fn state(&self) -> &StateSnapshot {
         &self.state
     }
 
     /// Returns the complete mechanics used to build this causal state.
+    #[must_use]
     pub const fn mechanics(&self) -> &TextMechanicsPlanV2 {
         &self.mechanics
     }
 
     /// Returns serializable aggregate checkpoint accounting.
+    #[must_use]
     pub const fn receipt(&self) -> &TextMechanicsCheckpointReceiptV2 {
         &self.receipt
     }

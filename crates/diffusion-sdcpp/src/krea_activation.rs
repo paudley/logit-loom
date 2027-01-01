@@ -100,16 +100,19 @@ pub struct KreaActivationInputBuffer<'a> {
 
 impl<'a> KreaActivationInputBuffer<'a> {
     /// Binds bytes to one sealed-input index in a Krea activation plan.
+    #[must_use]
     pub const fn new(input: u16, bytes: &'a [u8]) -> Self {
         Self { input, bytes }
     }
 
     /// Returns the declared input index.
+    #[must_use]
     pub const fn input(self) -> u16 {
         self.input
     }
 
     /// Returns the borrowed exact bytes.
+    #[must_use]
     pub const fn bytes(self) -> &'a [u8] {
         self.bytes
     }

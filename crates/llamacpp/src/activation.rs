@@ -84,6 +84,7 @@ impl LlamaCppTensorProfile {
     }
 
     /// Returns the exact compatibility-profile identity.
+    #[must_use]
     pub const fn identity(&self) -> &Digest {
         &self.identity
     }
@@ -197,11 +198,13 @@ impl ActivationConfiguration {
     }
 
     /// Returns the exact activation-program identity.
+    #[must_use]
     pub const fn program_identity(&self) -> &Digest {
         &self.program_identity
     }
 
     /// Returns the exact graph compatibility-profile identity.
+    #[must_use]
     pub const fn profile_identity(&self) -> &Digest {
         self.profile.identity()
     }

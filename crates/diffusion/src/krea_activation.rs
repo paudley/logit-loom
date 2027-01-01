@@ -244,6 +244,7 @@ impl KreaActivationTopologyV1 {
     }
 
     /// Resolves one stable site identifier.
+    #[must_use]
     pub fn site(&self, site: u16) -> Option<&KreaActivationSiteV1> {
         self.sites
             .binary_search_by_key(&site, |candidate| candidate.site)
@@ -290,6 +291,7 @@ pub enum KreaTokenSelectionV1 {
 
 impl KreaTokenSelectionV1 {
     /// Returns the selected token family.
+    #[must_use]
     pub const fn domain(&self) -> KreaTokenDomainKindV1 {
         match self {
             Self::All { domain } | Self::Ranges { domain, .. } => *domain,
@@ -359,6 +361,7 @@ pub enum KreaActivationBoundaryV1 {
 
 impl KreaActivationBoundaryV1 {
     /// Returns the site capability required by this boundary.
+    #[must_use]
     pub const fn kind(&self) -> KreaActivationBoundaryKindV1 {
         match self {
             Self::PreDenoiser => KreaActivationBoundaryKindV1::PreDenoiser,
@@ -775,6 +778,7 @@ impl KreaActivationInputV1 {
 }
 
 /// Returns the canonical content identity for imported finite `f32` bytes.
+#[must_use]
 pub fn krea_activation_input_content_v1(bytes: &[u8]) -> Digest {
     Digest::of_bytes("krea-activation-input-f32-le-v1", bytes)
 }

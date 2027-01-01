@@ -24,7 +24,7 @@ Only a maintainer publishes crates or creates GitHub releases.
 
 ## Validate
 
-From a clean checkout:
+From a clean checkout, with `cargo-deny` installed:
 
 ```sh
 scripts/release-check.sh

@@ -59,16 +59,19 @@ impl PipelineBuilder {
     }
 
     /// Returns the candidate exposure shared by every stage.
+    #[must_use]
     pub const fn mode(&self) -> CandidateMode {
         self.mode
     }
 
     /// Returns the maximum transform invocations permitted per generation call.
+    #[must_use]
     pub const fn max_steps(&self) -> u32 {
         self.max_steps
     }
 
     /// Returns the number of stages currently declared.
+    #[must_use]
     pub fn stage_count(&self) -> usize {
         self.stages.len()
     }

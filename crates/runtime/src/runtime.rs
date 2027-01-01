@@ -132,42 +132,50 @@ impl Loom {
     }
 
     /// Returns the exact options used for model loading and default sessions.
+    #[must_use]
     pub const fn options(&self) -> LoomOptions {
         self.options
     }
 
     /// Returns the model's reported native device descriptions.
+    #[must_use]
     pub fn devices(&self) -> &[String] {
         self.model.devices()
     }
 
     /// Returns the content identity of the exact loaded GGUF bytes.
+    #[must_use]
     pub const fn model_identity(&self) -> &Digest {
         self.model.artifact_digest()
     }
 
     /// Returns the native build identity bound into checkpoints.
+    #[must_use]
     pub const fn backend_identity(&self) -> &Digest {
         self.runtime.identity()
     }
 
     /// Returns the readable native build label bound into checkpoints.
+    #[must_use]
     pub fn backend_compatibility(&self) -> &str {
         self.runtime.compatibility_label()
     }
 
     /// Returns exact profile verification evidence when loaded through a
     /// profile-specific constructor.
+    #[must_use]
     pub const fn profile_artifact(&self) -> Option<&ArtifactReceipt> {
         self.profile_artifact.as_ref()
     }
 
     /// Returns the underlying loaded model.
+    #[must_use]
     pub const fn raw_model(&self) -> &Model {
         &self.model
     }
 
     /// Returns the underlying process runtime.
+    #[must_use]
     pub const fn raw_runtime(&self) -> &Runtime {
         &self.runtime
     }

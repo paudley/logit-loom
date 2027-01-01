@@ -64,6 +64,7 @@ impl<'a> VecTokenSink<'a> {
     }
 
     /// Returns the retained exact token spans.
+    #[must_use]
     pub fn output(&self) -> &[TokenSpan] {
         self.output
     }
@@ -123,11 +124,13 @@ impl<'a> TokenIdSliceSink<'a> {
     }
 
     /// Returns the initialized token-ID prefix.
+    #[must_use]
     pub fn tokens(&self) -> &[TokenId] {
         &self.tokens[..self.written]
     }
 
     /// Returns the initialized offset prefix when requested.
+    #[must_use]
     pub fn offsets(&self) -> Option<&[(u32, u32)]> {
         self.offsets
             .as_deref()
@@ -169,6 +172,7 @@ pub struct CountingSink {
 
 impl CountingSink {
     /// Creates an exact or inclusive-threshold count destination.
+    #[must_use]
     pub const fn new(count_through: Option<u64>) -> Self {
         Self {
             count_through,
@@ -178,6 +182,7 @@ impl CountingSink {
     }
 
     /// Returns current count accounting.
+    #[must_use]
     pub const fn result(self) -> CountResult {
         CountResult {
             count: self.count,

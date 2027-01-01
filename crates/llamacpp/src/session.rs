@@ -295,21 +295,25 @@ impl StateSnapshot {
     }
 
     /// Returns opaque native state bytes covered by the checkpoint receipt.
+    #[must_use]
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 
     /// Returns the exact causal tokens represented by the state.
+    #[must_use]
     pub fn tokens(&self) -> &[TokenId] {
         &self.tokens
     }
 
     /// Returns serializable, compatibility-bound checkpoint metadata.
+    #[must_use]
     pub const fn receipt(&self) -> &CheckpointReceipt {
         &self.receipt
     }
 
     /// Returns all caller-owned parts for application-defined persistence.
+    #[must_use]
     pub fn into_parts(self) -> (Vec<u8>, Vec<TokenId>, CheckpointReceipt) {
         (self.bytes, self.tokens, self.receipt)
     }
@@ -491,36 +495,43 @@ impl<'model> Session<'model> {
     }
 
     /// Returns the context-allocation options.
+    #[must_use]
     pub const fn options(&self) -> SessionOptions {
         self.options
     }
 
     /// Returns the current causal position.
+    #[must_use]
     pub const fn position(&self) -> u64 {
         self.position
     }
 
     /// Returns exact admitted token history.
+    #[must_use]
     pub fn token_history(&self) -> &[TokenId] {
         &self.token_history
     }
 
     /// Returns whether no operation has left native state uncertain.
+    #[must_use]
     pub const fn is_healthy(&self) -> bool {
         self.poison_reason.is_none()
     }
 
     /// Returns the retained reason native state became uncertain, if any.
+    #[must_use]
     pub fn poison_reason(&self) -> Option<&str> {
         self.poison_reason.as_deref()
     }
 
     /// Returns the ordered session-scoped steering resources currently active.
+    #[must_use]
     pub fn active_steering(&self) -> &[SteeringKind] {
         &self.active_steering
     }
 
     /// Returns whether this session owns a transactional activation runtime.
+    #[must_use]
     pub const fn has_activation_runtime(&self) -> bool {
         self.activation.is_some()
     }

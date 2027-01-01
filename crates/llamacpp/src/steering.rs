@@ -67,6 +67,7 @@ impl std::fmt::Debug for LoraAdapter {
 
 impl LoraAdapter {
     /// Returns the adapter-file content identity.
+    #[must_use]
     pub const fn artifact_digest(&self) -> &Digest {
         &self.artifact
     }
@@ -198,6 +199,7 @@ impl ControlVector {
     }
 
     /// Returns the content-bound application contract.
+    #[must_use]
     pub const fn specification(&self) -> &ControlVectorSpec {
         &self.specification
     }
@@ -521,6 +523,7 @@ impl std::fmt::Debug for LoraScope<'_, '_> {
 
 impl<'model> LoraScope<'_, 'model> {
     /// Returns the successful application receipt.
+    #[must_use]
     pub const fn applied_receipt(&self) -> &SteeringReceipt {
         &self.applied
     }
@@ -594,6 +597,7 @@ impl std::fmt::Debug for ControlVectorScope<'_, '_> {
 
 impl<'model> ControlVectorScope<'_, 'model> {
     /// Returns the successful application receipt.
+    #[must_use]
     pub const fn applied_receipt(&self) -> &SteeringReceipt {
         &self.applied
     }

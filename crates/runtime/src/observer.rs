@@ -43,6 +43,7 @@ impl std::fmt::Debug for ObserversBuilder {
 
 impl ObserversBuilder {
     /// Creates an empty observer builder.
+    #[must_use]
     pub const fn new() -> Self {
         Self {
             observers: Vec::new(),
@@ -50,6 +51,7 @@ impl ObserversBuilder {
     }
 
     /// Returns the number of observers currently declared.
+    #[must_use]
     pub fn observer_count(&self) -> usize {
         self.observers.len()
     }

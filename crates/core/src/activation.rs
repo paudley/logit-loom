@@ -216,6 +216,7 @@ pub enum TextTensorSiteV1 {
 
 impl TextTensorSiteV1 {
     /// Returns the stable site family.
+    #[must_use]
     pub const fn family(&self) -> TextTensorSiteFamilyV1 {
         match self {
             Self::LayerOutput { .. } => TextTensorSiteFamilyV1::LayerOutput,
@@ -227,6 +228,7 @@ impl TextTensorSiteV1 {
     }
 
     /// Returns the selected layer for built-in layer-scoped sites.
+    #[must_use]
     pub const fn layer(&self) -> Option<u32> {
         match self {
             Self::LayerOutput { layer }
@@ -238,6 +240,7 @@ impl TextTensorSiteV1 {
     }
 
     /// Returns the required element representation.
+    #[must_use]
     pub const fn element_type(&self) -> TextTensorElementTypeV1 {
         match self {
             Self::SelectedExperts { .. } => TextTensorElementTypeV1::I32,
@@ -350,6 +353,7 @@ pub struct CausalPositionRangeV1 {
 impl CausalPositionRangeV1 {
     /// Returns whether the range is reversed and therefore selects no
     /// positions.
+    #[must_use]
     pub const fn is_empty(self) -> bool {
         self.start > self.end
     }
@@ -369,6 +373,7 @@ impl CausalPositionRangeV1 {
     }
 
     /// Returns whether the inclusive range contains a position.
+    #[must_use]
     pub const fn contains(self, position: u64) -> bool {
         position >= self.start && position <= self.end
     }
@@ -421,6 +426,7 @@ impl ActivationCapturePositionsV1 {
     /// Returns whether an explicit range selection contains a position.
     ///
     /// Last-prefill selection is resolved by the adapter and returns `false`.
+    #[must_use]
     pub fn contains_explicit(&self, position: u64) -> bool {
         match self {
             Self::LastPrefillToken => false,
@@ -718,6 +724,7 @@ impl ActivationCapturedDataV1 {
     }
 
     /// Returns the exact row identity.
+    #[must_use]
     pub const fn data_identity(&self) -> &Digest {
         match self {
             Self::Digest { data, .. }
@@ -728,6 +735,7 @@ impl ActivationCapturedDataV1 {
     }
 
     /// Returns the retained element count.
+    #[must_use]
     pub fn elements(&self) -> u32 {
         match self {
             Self::Digest { elements, .. } | Self::Statistics { elements, .. } => *elements,
@@ -1123,6 +1131,7 @@ impl ActivationVectorBankV1 {
     }
 
     /// Returns one sparse row by exact layer.
+    #[must_use]
     pub fn row(&self, layer: u32) -> Option<&[f32]> {
         self.rows
             .binary_search_by_key(&layer, |row| row.layer)
@@ -1199,6 +1208,7 @@ impl ActivationPositionScopeV1 {
     }
 
     /// Returns whether this scope contains a causal position.
+    #[must_use]
     pub fn contains(&self, position: u64) -> bool {
         match self {
             Self::All => true,

@@ -20,6 +20,7 @@ use crate::{
 /// Every stage-produced serializable value and the native representation of an
 /// opaque stage-produced value use this domain so materialization can be
 /// checked without interpreting the value.
+#[must_use]
 pub fn image_program_value_content(bytes: &[u8]) -> Digest {
     Digest::of_bytes("image-program-value-content-v1", bytes)
 }
@@ -48,6 +49,7 @@ pub enum ImagePngColorV1 {
 
 impl ImagePngColorV1 {
     /// Returns the exact decoded channel count.
+    #[must_use]
     pub const fn channels(self) -> u32 {
         match self {
             Self::Rgb8 => 3,
@@ -319,11 +321,13 @@ pub struct ImageProgramNativeStageV1 {
 
 impl ImageProgramNativeStageV1 {
     /// Returns the exact guidance scale.
+    #[must_use]
     pub fn guidance_scale(&self) -> f32 {
         f32::from_bits(self.guidance_scale_bits)
     }
 
     /// Returns the exact source-image strength.
+    #[must_use]
     pub fn strength(&self) -> f32 {
         f32::from_bits(self.strength_bits)
     }
@@ -689,11 +693,13 @@ pub enum ImageProgramStageOperationV1 {
 
 impl ImageProgramStageOperationV1 {
     /// Returns logical values consumed by this operation in canonical order.
+    #[must_use]
     pub fn referenced_values(&self) -> Vec<u16> {
         self.references()
     }
 
     /// Returns logical values produced by this operation in canonical order.
+    #[must_use]
     pub fn produced_values(&self) -> Vec<u16> {
         self.outputs()
     }

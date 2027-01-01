@@ -240,36 +240,43 @@ impl WholeGenerationRequest {
     }
 
     /// Returns the exact request identity.
+    #[must_use]
     pub const fn identity(&self) -> &Digest {
         &self.identity
     }
 
     /// Returns the exact input buffer contract.
+    #[must_use]
     pub const fn input_specification(&self) -> &BufferSpec {
         &self.input_specification
     }
 
     /// Returns the exact owned input bytes.
+    #[must_use]
     pub fn input_bytes(&self) -> &[u8] {
         &self.input_bytes
     }
 
     /// Returns the input content identity.
+    #[must_use]
     pub const fn input_content_identity(&self) -> &Digest {
         &self.input_content
     }
 
     /// Returns the selected generation authority and validated plan.
+    #[must_use]
     pub const fn generation_plan(&self) -> &WholeGenerationPlan {
         &self.generation_plan
     }
 
     /// Returns the exact generation-plan identity.
+    #[must_use]
     pub const fn generation_plan_identity(&self) -> &Digest {
         &self.generation_plan_identity
     }
 
     /// Returns the caller-selected maximum output bytes.
+    #[must_use]
     pub const fn maximum_output_bytes(&self) -> usize {
         self.maximum_output_bytes
     }
@@ -384,21 +391,25 @@ impl WholeGenerationOutput {
     }
 
     /// Returns exact output metadata.
+    #[must_use]
     pub const fn specification(&self) -> &BufferSpec {
         &self.specification
     }
 
     /// Returns exact output bytes.
+    #[must_use]
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 
     /// Returns bounded opaque backend evidence.
+    #[must_use]
     pub fn evidence(&self) -> &[WholeGenerationEvidence] {
         &self.evidence
     }
 
     /// Returns the verified pre-commit receipt.
+    #[must_use]
     pub const fn receipt(&self) -> &WholeGenerationReceipt {
         &self.receipt
     }

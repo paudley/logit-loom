@@ -23,9 +23,9 @@ pub const MAX_DIFFUSION_STEPS: usize = i32::MAX as usize - 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TensorDType {
-    /// IEEE 754 binary32 values exposed directly to Rust.
+    /// IEEE 754 `binary32` values exposed directly to Rust.
     F32,
-    /// IEEE 754 binary16 native state, converted exactly at the adapter boundary.
+    /// IEEE 754 `binary16` native state, converted exactly at the adapter boundary.
     F16,
     /// Brain floating-point native state, converted exactly at the adapter boundary.
     Bf16,
@@ -196,6 +196,7 @@ impl DiffusionSchedule {
     }
 
     /// Returns the number of state transitions.
+    #[must_use]
     pub fn steps(&self) -> usize {
         self.sigmas.len().saturating_sub(1)
     }

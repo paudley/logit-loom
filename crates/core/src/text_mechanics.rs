@@ -277,6 +277,7 @@ impl TextMechanicsPlanV2 {
     }
 
     /// Returns the independently selected draft activation-program identity.
+    #[must_use]
     pub fn draft_activation_identity(&self) -> Option<&Digest> {
         self.speculation
             .as_ref()

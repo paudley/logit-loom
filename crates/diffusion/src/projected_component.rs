@@ -223,6 +223,7 @@ pub struct ProjectedComponentOutputV1 {
 }
 
 /// Returns the exact reference-transform implementation identity.
+#[must_use]
 pub fn projected_component_implementation_v1() -> Digest {
     Digest::of_bytes(
         "projected-component-implementation-v1",
@@ -231,16 +232,19 @@ pub fn projected_component_implementation_v1() -> Digest {
 }
 
 /// Returns the exact source-component identity.
+#[must_use]
 pub fn projected_component_source_v1(bytes: &[u8]) -> Digest {
     Digest::of_bytes("projected-component-source-v1", bytes)
 }
 
 /// Returns the exact canonical little-endian basis identity.
+#[must_use]
 pub fn projected_component_basis_v1(bytes: &[u8]) -> Digest {
     Digest::of_bytes("projected-component-basis-f32-le-v1", bytes)
 }
 
 /// Returns the exact derived-component identity.
+#[must_use]
 pub fn projected_component_output_v1(bytes: &[u8]) -> Digest {
     Digest::of_bytes("projected-component-output-v1", bytes)
 }

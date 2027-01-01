@@ -105,26 +105,31 @@ impl AcquisitionReport {
     }
 
     /// Returns the catalog digest recorded when the report was captured.
+    #[must_use]
     pub fn catalog_sha256(&self) -> &str {
         &self.catalog_sha256
     }
 
     /// Returns the UTC capture timestamp.
+    #[must_use]
     pub fn recorded_at_utc(&self) -> &str {
         &self.recorded_at_utc
     }
 
     /// Returns the observed Hugging Face CLI version.
+    #[must_use]
     pub fn hf_cli_version(&self) -> &str {
         &self.hf_cli_version
     }
 
     /// Returns available bytes on the model-store filesystem at capture time.
+    #[must_use]
     pub const fn filesystem_available_bytes(&self) -> u64 {
         self.filesystem_available_bytes
     }
 
     /// Returns profile records in declared order.
+    #[must_use]
     pub fn profiles(&self) -> &[ProfileAcquisition] {
         &self.profiles
     }
@@ -168,41 +173,49 @@ pub struct ProfileAcquisition {
 
 impl ProfileAcquisition {
     /// Returns the profile ID.
+    #[must_use]
     pub fn profile_id(&self) -> &str {
         &self.profile_id
     }
 
     /// Returns how artifacts reached the local store.
+    #[must_use]
     pub const fn method(&self) -> AcquisitionMethod {
         self.method
     }
 
     /// Returns whether all catalogued artifacts were verified.
+    #[must_use]
     pub const fn status(&self) -> AcquisitionStatus {
         self.status
     }
 
     /// Returns the catalogued total bytes for the profile.
+    #[must_use]
     pub const fn catalog_artifact_bytes(&self) -> u64 {
         self.catalog_artifact_bytes
     }
 
     /// Returns the total bytes represented by verified receipts.
+    #[must_use]
     pub const fn verified_artifact_bytes(&self) -> u64 {
         self.verified_artifact_bytes
     }
 
     /// Returns measured directory storage, when all files shared one root.
+    #[must_use]
     pub const fn measured_profile_storage_bytes(&self) -> Option<u64> {
         self.measured_profile_storage_bytes
     }
 
     /// Returns exact path-free artifact receipts.
+    #[must_use]
     pub fn verified_artifacts(&self) -> &[ArtifactReceipt] {
         &self.verified_artifacts
     }
 
     /// Returns exact artifacts that were not verified.
+    #[must_use]
     pub fn pending_artifacts(&self) -> &[PendingArtifact] {
         &self.pending_artifacts
     }

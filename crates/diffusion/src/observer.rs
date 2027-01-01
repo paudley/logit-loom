@@ -156,6 +156,7 @@ impl ObserverSet {
     }
 
     /// Returns current accounting in observer order.
+    #[must_use]
     pub fn receipts(&self) -> &[ObserverReceipt] {
         &self.receipts
     }

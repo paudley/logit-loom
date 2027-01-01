@@ -157,6 +157,7 @@ impl<'controls> GenerationRequest<'controls> {
     }
 
     /// Returns the exact serializable generation plan.
+    #[must_use]
     pub const fn plan(&self) -> &GenerationPlan {
         &self.plan
     }

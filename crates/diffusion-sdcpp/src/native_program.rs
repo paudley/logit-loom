@@ -83,6 +83,7 @@ impl ResidentArtifactPathResolver for RejectResidentArtifactPaths {
 }
 
 /// Exact scheduled request-local `LoRA` target installed by companion ABI v3.
+#[must_use]
 pub fn resident_lora_target_v1(high_noise: bool) -> Digest {
     Digest::of_bytes(
         "sdcpp-resident-lora-target-v1",

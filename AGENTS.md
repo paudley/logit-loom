@@ -109,8 +109,9 @@ The commit hook runs `make precommit`: the document checks, the format and
 dependency-source checks, and Clippy on library and binary targets. `make check`
 adds Clippy on every target and the model catalog check. `make test` runs every
 test and documentation test. `make portable` is the part of `make check` that
-needs no workstation tool, and hosted CI runs it. These targets need
-`cargo-deny`; `make precommit` also needs `prose-check` and `text-check`.
+needs no workstation tool, and hosted CI runs it. `make precommit`, `make check`
+and `make portable` need `cargo-deny`; `make precommit` also needs `prose-check`
+and `text-check`. `make test` needs neither.
 
 `make check-core` avoids compiling llama.cpp. `make check` and `make test`
 compile the default adapter but perform no model inference. Never download a model in a test or

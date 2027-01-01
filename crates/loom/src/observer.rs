@@ -332,6 +332,7 @@ impl ObserverSet {
     }
 
     /// Whether any observer asked for per-token distributions.
+    #[must_use]
     pub fn wants_distribution(&self) -> bool {
         self.entries
             .iter()
@@ -379,6 +380,7 @@ impl ObserverSet {
     }
 
     /// Returns current per-observer accounting in dispatch order.
+    #[must_use]
     pub fn receipts(&self) -> Vec<ObserverReceipt> {
         self.entries
             .iter()
@@ -387,6 +389,7 @@ impl ObserverSet {
     }
 
     /// Returns one observer receipt by dispatch index.
+    #[must_use]
     pub fn receipt(&self, index: usize) -> Option<&ObserverReceipt> {
         self.entries.get(index).map(|entry| &entry.receipt)
     }
@@ -478,6 +481,7 @@ impl PrefillMonitor {
     }
 
     /// Returns current accounting, including a contained failure when present.
+    #[must_use]
     pub const fn receipt(&self) -> Option<&PrefillReceipt> {
         self.receipt.as_ref()
     }
@@ -693,16 +697,19 @@ pub struct CancellationToken {
 
 impl CancellationToken {
     /// Creates a signal in the running state.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Requests cancellation and reports whether this call changed the state.
+    #[must_use]
     pub fn cancel(&self) -> bool {
         !self.stopped.swap(true, Ordering::AcqRel)
     }
 
     /// Returns whether cancellation has been requested.
+    #[must_use]
     pub fn is_cancelled(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
@@ -1034,7 +1041,7 @@ mod tests {
     #[test]
     fn prefill_cancellation_finishes_at_zero_admissions() {
         let cancellation = CancellationToken::new();
-        cancellation.cancel();
+        assert!(cancellation.cancel(), "the first cancel changes the state");
         let id = Digest::of_bytes("test-prefill-observer", b"cancel");
         let mut monitor = PrefillMonitor::new(id, cancellation);
         let progress = PrefillProgress {

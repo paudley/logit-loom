@@ -49,11 +49,13 @@ impl Runtime {
     }
 
     /// Returns the native binding compatibility identity.
+    #[must_use]
     pub const fn identity(&self) -> &Digest {
         &self.identity
     }
 
     /// Returns the readable build compatibility label bound into checkpoints.
+    #[must_use]
     pub fn compatibility_label(&self) -> &str {
         &self.compatibility
     }
@@ -64,6 +66,7 @@ impl Runtime {
     /// This does not transfer backend lifecycle authority. Operations issued
     /// through the returned handle are not covered by Logit Loom plans or
     /// receipts.
+    #[must_use]
     pub const fn native_backend(&self) -> &LlamaBackend {
         &self.native
     }
@@ -372,16 +375,19 @@ impl Model {
     }
 
     /// Returns the content identity of the exact GGUF bytes.
+    #[must_use]
     pub const fn artifact_digest(&self) -> &Digest {
         &self.artifact
     }
 
     /// Returns the exact architecture name reported by GGUF metadata.
+    #[must_use]
     pub fn architecture(&self) -> &str {
         &self.architecture
     }
 
     /// Returns content- and backend-bound text topology.
+    #[must_use]
     pub const fn topology(&self) -> &TextModelTopologyV1 {
         &self.topology
     }
@@ -392,6 +398,7 @@ impl Model {
     /// This does not transfer model lifecycle authority. Operations issued
     /// through the returned handle are not covered by Logit Loom plans or
     /// receipts.
+    #[must_use]
     pub const fn native_model(&self) -> &LlamaModel {
         &self.native
     }
@@ -400,11 +407,13 @@ impl Model {
     ///
     /// Router and named tensor sites must carry this identity before they can
     /// be lowered by this adapter revision.
+    #[must_use]
     pub const fn tensor_selector_implementation(&self) -> &Digest {
         &self.tensor_selector_implementation
     }
 
     /// Returns observed llama.cpp device descriptions.
+    #[must_use]
     pub fn devices(&self) -> &[String] {
         &self.devices
     }
@@ -458,6 +467,7 @@ impl Model {
     }
 
     /// Returns whether a token terminates generation.
+    #[must_use]
     pub fn is_end_of_generation(&self, token: TokenId) -> bool {
         self.native.is_eog_token(LlamaToken::new(token.get()))
     }

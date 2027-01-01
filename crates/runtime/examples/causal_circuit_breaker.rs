@@ -81,7 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .ok_or_else(|| ObserverError::new("callback observation count overflowed"))?;
                 callback_counter.set(next);
                 if next == break_after {
-                    callback_cancellation.cancel();
+                    let _stop_requested = callback_cancellation.cancel();
                 }
                 Ok(ControlFlow::Continue)
             },

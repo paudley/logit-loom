@@ -289,26 +289,31 @@ impl std::fmt::Debug for SpeculativeStateSnapshot {
 
 impl SpeculativeStateSnapshot {
     /// Returns serializable, content-bound checkpoint accounting.
+    #[must_use]
     pub const fn receipt(&self) -> &SpeculativeCheckpointReceiptV1 {
         &self.receipt
     }
 
     /// Returns the complete mechanics used to build this causal state.
+    #[must_use]
     pub const fn mechanics(&self) -> &TextMechanicsPlanV2 {
         &self.mechanics
     }
 
     /// Returns the opaque target-context state.
+    #[must_use]
     pub const fn target_state(&self) -> &StateSnapshot {
         &self.target
     }
 
     /// Returns the opaque draft-context state.
+    #[must_use]
     pub const fn draft_state(&self) -> &StateSnapshot {
         &self.draft
     }
 
     /// Returns the opaque native speculative implementation state.
+    #[must_use]
     pub fn implementation_state(&self) -> &[u8] {
         &self.implementation_state
     }

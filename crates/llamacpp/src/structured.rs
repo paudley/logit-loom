@@ -131,13 +131,13 @@ impl InstalledByteFeedback {
     }
 
     /// Returns the installed implementation identity.
+    #[must_use]
     pub const fn identity(&self) -> &StructuredMechanicIdentityV1 {
         &self.identity
     }
 }
 
 /// Read-only authoritative validation input.
-#[derive(Debug)]
 pub struct StructuredValidationContext<'a> {
     /// Exact source schema or constraint identity.
     pub constraints: &'a Digest,
@@ -145,9 +145,18 @@ pub struct StructuredValidationContext<'a> {
     pub source: &'a [u8],
 }
 
+impl fmt::Debug for StructuredValidationContext<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("StructuredValidationContext")
+            .field("constraints", &self.constraints)
+            .field("source_bytes", &self.source.len())
+            .finish()
+    }
+}
+
 /// Authoritative mechanical validation output before evidence bytes are
 /// reduced to digests.
-#[derive(Debug)]
 pub struct StructuredValidationOutcome {
     /// Conforming or rejected disposition.
     pub status: StructuredValidationStatusV1,
@@ -159,6 +168,25 @@ pub struct StructuredValidationOutcome {
     pub violations: u32,
     /// Number of parse or validation diagnostics.
     pub diagnostics: u32,
+}
+
+impl fmt::Debug for StructuredValidationOutcome {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("StructuredValidationOutcome")
+            .field("status", &self.status)
+            .field(
+                "canonical_artifact_bytes",
+                &self.canonical_artifact.as_ref().map(Vec::len),
+            )
+            .field(
+                "validation_report_bytes",
+                &self.validation_report.as_ref().map(Vec::len),
+            )
+            .field("violations", &self.violations)
+            .field("diagnostics", &self.diagnostics)
+            .finish()
+    }
 }
 
 /// Bounded implementation error from an authoritative validator.
@@ -227,6 +255,7 @@ impl InstalledStructuredValidator {
     }
 
     /// Returns the installed implementation identity.
+    #[must_use]
     pub const fn identity(&self) -> &StructuredMechanicIdentityV1 {
         &self.identity
     }
@@ -415,16 +444,19 @@ impl<'borrow, 'model> StructuredProjectionController<'borrow, 'model> {
     }
 
     /// Returns the exact compiled projection plan.
+    #[must_use]
     pub const fn plan(&self) -> &StructuredProjectionPlanV1 {
         &self.plan
     }
 
     /// Returns completed caller-explicit attempt receipts.
+    #[must_use]
     pub fn attempts(&self) -> &[StructuredAttemptReceiptV1] {
         &self.attempts
     }
 
     /// Returns terminal selected evidence, when selection has completed.
+    #[must_use]
     pub const fn terminal_receipt(&self) -> Option<&StructuredProjectionReceiptV1> {
         self.terminal.as_ref()
     }

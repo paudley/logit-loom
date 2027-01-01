@@ -55,12 +55,14 @@ pub struct ImagePlanContinuation {
 
 impl ImagePlanContinuation {
     /// Returns the exact plan identity that owns this continuation.
+    #[must_use]
     pub const fn plan(&self) -> &Digest {
         &self.plan
     }
 
     /// Returns the authenticated native scheduler checkpoint used for direct
     /// continuation.
+    #[must_use]
     pub const fn scheduler_checkpoint(&self) -> &DiffusionCheckpoint {
         &self.scheduler
     }
@@ -152,16 +154,19 @@ impl ChannelBiasControlV1 {
     }
 
     /// Returns the exact additive delta.
+    #[must_use]
     pub fn delta(self) -> f32 {
         f32::from_bits(self.delta_bits)
     }
 
     /// Returns the exact declared maximum.
+    #[must_use]
     pub fn maximum_absolute_delta(self) -> f32 {
         f32::from_bits(self.maximum_delta_bits)
     }
 
     /// Encodes the fixed 20-byte little-endian control body.
+    #[must_use]
     pub fn to_control_bytes(self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(20);
         bytes.extend_from_slice(&self.axis.to_le_bytes());
@@ -218,6 +223,7 @@ impl ChannelBiasControlV1 {
 }
 
 /// Returns the public schema identity for [`ChannelBiasControlV1`].
+#[must_use]
 pub fn channel_bias_schema_v1() -> Digest {
     Digest::of_bytes(
         "sdcpp-installed-operator-schema-v1",
@@ -264,16 +270,19 @@ impl ModelBlockResidualScaleControlV1 {
     }
 
     /// Returns the exact residual multiplier.
+    #[must_use]
     pub fn scale(self) -> f32 {
         f32::from_bits(self.scale_bits)
     }
 
     /// Returns the exact declared maximum.
+    #[must_use]
     pub fn maximum_absolute_scale(self) -> f32 {
         f32::from_bits(self.maximum_scale_bits)
     }
 
     /// Encodes the fixed eight-byte little-endian control body.
+    #[must_use]
     pub fn to_control_bytes(self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(8);
         bytes.extend_from_slice(&self.scale_bits.to_le_bytes());
@@ -327,6 +336,7 @@ impl ModelBlockResidualScaleControlV1 {
 
 /// Returns the public schema identity for
 /// [`ModelBlockResidualScaleControlV1`].
+#[must_use]
 pub fn model_block_residual_scale_schema_v1() -> Digest {
     Digest::of_bytes(
         "sdcpp-installed-operator-schema-v1",
@@ -335,6 +345,7 @@ pub fn model_block_residual_scale_schema_v1() -> Digest {
 }
 
 /// Returns the exact fixed-scale whole-request `LoRA` target identity.
+#[must_use]
 pub fn lora_target_v1(high_noise: bool) -> Digest {
     Digest::of_bytes(
         "sdcpp-lora-target-v1",
@@ -363,6 +374,7 @@ impl std::fmt::Debug for ImagePlanExecutor<RejectArtifactPaths> {
 
 impl ImagePlanExecutor<RejectArtifactPaths> {
     /// Wraps a resident runtime while rejecting path-backed `LoRA` mechanics.
+    #[must_use]
     pub const fn new(runtime: Sdcpp) -> Self {
         Self {
             runtime,

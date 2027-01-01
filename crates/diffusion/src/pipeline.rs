@@ -245,6 +245,7 @@ impl Pipeline {
     }
 
     /// Returns current serializable accounting.
+    #[must_use]
     pub const fn receipt(&self) -> &PipelineReceipt {
         &self.receipt
     }

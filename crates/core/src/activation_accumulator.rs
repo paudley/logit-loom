@@ -31,6 +31,7 @@ pub struct ActivationVectorAccumulatorV1;
 
 impl ActivationVectorAccumulatorV1 {
     /// Returns the exact arithmetic implementation identity.
+    #[must_use]
     pub fn implementation() -> Digest {
         Digest::of_bytes(
             "activation-vector-accumulator-implementation-v1",

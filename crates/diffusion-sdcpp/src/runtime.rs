@@ -508,26 +508,31 @@ impl Sdcpp {
     }
 
     /// Returns the exact selected profile.
+    #[must_use]
     pub const fn profile(&self) -> Profile {
         self.profile
     }
 
     /// Returns path-free verified model-component evidence.
+    #[must_use]
     pub const fn profile_receipt(&self) -> &ProfileReceipt {
         &self.profile_receipt
     }
 
     /// Returns exact native library and placement evidence.
+    #[must_use]
     pub const fn native_receipt(&self) -> &NativeRuntimeReceipt {
         &self.native_receipt
     }
 
     /// Returns the current worker-local lifecycle state.
+    #[must_use]
     pub const fn state(&self) -> ExecutorState {
         self.state
     }
 
     /// Returns the epoch to which any backend-local handle would be bound.
+    #[must_use]
     pub const fn session_epoch(&self) -> u64 {
         self.session_epoch
     }

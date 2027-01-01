@@ -88,7 +88,6 @@ redundant_clone = "warn"
 
 # Pedantic noise with no trust value.
 module_name_repetitions = "allow"
-must_use_candidate = "allow"
 
 [profile.release]
 lto = "thin"

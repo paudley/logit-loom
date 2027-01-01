@@ -67,21 +67,25 @@ impl<'a> ImagePixels<'a> {
     }
 
     /// Returns exact borrowed bytes.
+    #[must_use]
     pub const fn bytes(self) -> &'a [u8] {
         self.bytes
     }
 
     /// Returns pixel width.
+    #[must_use]
     pub const fn width(self) -> u32 {
         self.width
     }
 
     /// Returns pixel height.
+    #[must_use]
     pub const fn height(self) -> u32 {
         self.height
     }
 
     /// Returns interleaved channel count.
+    #[must_use]
     pub const fn channels(self) -> u32 {
         self.channels
     }
@@ -195,21 +199,25 @@ impl LoraBinding {
     }
 
     /// Returns the caller-managed local path.
+    #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
     }
 
     /// Returns the exact artifact identity.
+    #[must_use]
     pub const fn identity(&self) -> &Digest {
         &self.identity
     }
 
     /// Returns the exact fixed scale.
+    #[must_use]
     pub const fn scale(&self) -> f32 {
         self.scale
     }
 
     /// Returns the upstream high-noise selector.
+    #[must_use]
     pub const fn is_high_noise(&self) -> bool {
         self.high_noise
     }
@@ -362,41 +370,49 @@ impl<'a> AdvancedImageRequest<'a> {
     }
 
     /// Returns the baseline schedule, prompt, dimensions, seed, and guidance.
+    #[must_use]
     pub const fn base(&self) -> &ImageRequest {
         &self.base
     }
 
     /// Returns the exact operation.
+    #[must_use]
     pub const fn operation(&self) -> ImageOperation {
         self.operation
     }
 
     /// Returns exact negative-conditioning UTF-8.
+    #[must_use]
     pub fn negative_prompt(&self) -> &str {
         &self.negative_prompt
     }
 
     /// Returns image-to-image/inpaint/outpaint strength.
+    #[must_use]
     pub const fn strength(&self) -> f32 {
         self.strength
     }
 
     /// Returns the exact source canvas, if any.
+    #[must_use]
     pub const fn source(&self) -> Option<ImagePixels<'a>> {
         self.source
     }
 
     /// Returns the exact mask, if any.
+    #[must_use]
     pub const fn mask(&self) -> Option<ImagePixels<'a>> {
         self.mask
     }
 
     /// Returns reference images in declared order.
+    #[must_use]
     pub fn references(&self) -> &[ImagePixels<'a>] {
         &self.references
     }
 
     /// Returns request-local `LoRA` entries in declared order.
+    #[must_use]
     pub fn loras(&self) -> &[LoraBinding] {
         &self.loras
     }
@@ -627,16 +643,19 @@ impl VaeTensor {
     }
 
     /// Returns exact native-layout values.
+    #[must_use]
     pub fn values(&self) -> &[f32] {
         &self.values
     }
 
     /// Returns exact native-layout dimensions.
+    #[must_use]
     pub fn shape(&self) -> &[i64] {
         &self.shape
     }
 
     /// Returns little-endian `f32` bytes.
+    #[must_use]
     pub fn to_le_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(self.values.len().saturating_mul(4));
         for value in &self.values {
@@ -646,6 +665,7 @@ impl VaeTensor {
     }
 
     /// Returns the exact tensor-byte identity.
+    #[must_use]
     pub fn digest(&self) -> Digest {
         let bytes = self.to_le_bytes();
         Digest::of_bytes("sdcpp-vae-tensor-f32-le-v1", &bytes)

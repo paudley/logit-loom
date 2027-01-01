@@ -243,6 +243,7 @@ impl DedicatedPool {
     }
 
     /// Stops accepting work, drains accepted tasks, and joins every worker.
+    #[must_use]
     pub fn close(mut self) -> PoolReceipt {
         self.sender.take();
         let joined = self.workers.drain(..).all(|worker| worker.join().is_ok());

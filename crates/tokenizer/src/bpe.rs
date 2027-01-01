@@ -61,6 +61,7 @@ pub struct BpeScratch {
 
 impl BpeScratch {
     /// Creates empty reusable work storage.
+    #[must_use]
     pub const fn new() -> Self {
         Self {
             symbols: Vec::new(),
@@ -72,11 +73,13 @@ impl BpeScratch {
     }
 
     /// Returns the largest initial-symbol count observed by this scratch.
+    #[must_use]
     pub const fn peak_symbols(&self) -> usize {
         self.peak_symbols
     }
 
     /// Returns retained symbol capacity for deployment accounting.
+    #[must_use]
     pub fn symbol_capacity(&self) -> usize {
         self.symbols.capacity()
     }
@@ -154,16 +157,19 @@ impl RankedBpe {
     }
 
     /// Returns the exact canonical merge-table identity.
+    #[must_use]
     pub const fn merges_identity(&self) -> &Digest {
         &self.merges_identity
     }
 
     /// Returns the exact source/kernel/table implementation identity.
+    #[must_use]
     pub const fn implementation(&self) -> &Digest {
         &self.implementation
     }
 
     /// Returns canonical merge rules.
+    #[must_use]
     pub fn rules(&self) -> &[BpeMerge] {
         &self.canonical
     }

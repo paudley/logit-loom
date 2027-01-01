@@ -58,16 +58,19 @@ impl<'a> TransformContext<'a> {
     }
 
     /// Zero-based sampling step.
+    #[must_use]
     pub const fn step(&self) -> u32 {
         self.step
     }
 
     /// Exact prompt and previously admitted generation tokens.
+    #[must_use]
     pub const fn causal_tokens(&self) -> &[TokenId] {
         self.causal_tokens
     }
 
     /// Immutable candidate token identifiers.
+    #[must_use]
     pub const fn candidate_tokens(&self) -> &[TokenId] {
         self.candidate_tokens
     }
@@ -147,6 +150,7 @@ impl Stage {
     }
 
     /// Returns the stage contract.
+    #[must_use]
     pub const fn specification(&self) -> &TransformSpec {
         &self.specification
     }
@@ -193,16 +197,19 @@ impl Pipeline {
     }
 
     /// Returns the immutable ordered specification.
+    #[must_use]
     pub const fn specification(&self) -> &PipelineSpec {
         &self.specification
     }
 
     /// Returns current mechanical accounting.
+    #[must_use]
     pub fn receipt(&self) -> PipelineReceipt {
         self.receipt.clone()
     }
 
     /// Returns whether a callback has failed since the last begin.
+    #[must_use]
     pub const fn is_failed(&self) -> bool {
         self.failed
     }

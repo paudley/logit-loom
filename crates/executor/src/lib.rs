@@ -149,11 +149,13 @@ impl<'a> InputBuffer<'a> {
     }
 
     /// Returns exact validated metadata.
+    #[must_use]
     pub const fn specification(&self) -> &BufferSpec {
         self.specification
     }
 
     /// Returns the readable bytes.
+    #[must_use]
     pub const fn bytes(&self) -> &[u8] {
         self.bytes
     }
@@ -191,6 +193,7 @@ impl<'a> OutputBuffer<'a> {
     }
 
     /// Returns exact validated metadata.
+    #[must_use]
     pub const fn specification(&self) -> &BufferSpec {
         self.specification
     }
@@ -217,11 +220,13 @@ impl<'a> OutputBuffer<'a> {
     }
 
     /// Returns the exact initialized prefix length.
+    #[must_use]
     pub const fn written(&self) -> usize {
         self.written
     }
 
     /// Returns the initialized prefix.
+    #[must_use]
     pub fn initialized(&self) -> &[u8] {
         &self.bytes[..self.written]
     }
