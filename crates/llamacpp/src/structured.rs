@@ -64,6 +64,12 @@ impl fmt::Display for ByteFeedbackError {
 
 impl std::error::Error for ByteFeedbackError {}
 
+impl thin_rust_error::StructuredError for ByteFeedbackError {
+    thin_rust_error::error_visit! {
+        @record self { message } => "byte-feedback" { "message" => Message(&self.message) }
+    }
+}
+
 /// Stateful exact-byte candidate feedback for one structured attempt.
 pub trait ByteFeedback {
     /// Resets implementation state at the exact common causal boundary.
@@ -212,6 +218,12 @@ impl fmt::Display for StructuredValidatorError {
 }
 
 impl std::error::Error for StructuredValidatorError {}
+
+impl thin_rust_error::StructuredError for StructuredValidatorError {
+    thin_rust_error::error_visit! {
+        @record self { message } => "structured-validator" { "message" => Message(&self.message) }
+    }
+}
 
 /// Caller-supplied authoritative parser and constraint validator.
 pub trait StructuredValidator {

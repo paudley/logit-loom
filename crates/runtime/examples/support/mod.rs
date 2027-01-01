@@ -132,23 +132,12 @@ impl TryFrom<GenerationOutput> for GenerationRecord {
         let receipt_identity = output.receipt.digest()?;
         Ok(Self {
             output_identity,
-            bytes_hex: encode_hex(&output.bytes),
+            bytes_hex: thin_rust_hex::encode(&output.bytes),
             tokens: output.tokens,
             receipt: output.receipt,
             receipt_identity,
         })
     }
-}
-
-/// Encodes arbitrary bytes as lowercase hexadecimal text.
-pub(crate) fn encode_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
-    for byte in bytes {
-        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    encoded
 }
 
 /// Writes one pretty JSON value followed by a newline.

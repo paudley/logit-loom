@@ -4,7 +4,6 @@
 
 use std::{
     ffi::{CStr, c_char, c_void},
-    fmt::Write as _,
     path::Path,
     ptr,
     sync::Mutex,
@@ -617,11 +616,10 @@ unsafe extern "C" fn native_log_callback(level: i32, text: *const c_char, _data:
         if let Ok(message) = std::str::from_utf8(bytes) {
             message.to_owned()
         } else {
-            let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
-            for byte in bytes {
-                let _ = write!(encoded, "{byte:02x}");
-            }
-            format!("native logger emitted non-UTF-8 error bytes: {encoded}")
+            format!(
+                "native logger emitted non-UTF-8 error bytes: {}",
+                thin_rust_hex::encode(bytes)
+            )
         }
     };
     native_error_logs().push(message);

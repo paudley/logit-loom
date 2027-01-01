@@ -18,8 +18,11 @@ categories = ["algorithms", "api-bindings"]
 
 [dependencies]
 logit-loom-core.workspace = true
-thiserror.workspace = true
+thin-rust-error.workspace = true
 wide.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

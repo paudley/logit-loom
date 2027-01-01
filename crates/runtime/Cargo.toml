@@ -32,14 +32,15 @@ vulkan = ["logit-loom-llamacpp/vulkan"]
 webgpu = ["logit-loom-llamacpp/webgpu"]
 
 [dependencies]
-logit-loom.workspace = true
 logit-loom-llamacpp.workspace = true
 logit-loom-models.workspace = true
+logit-loom.workspace = true
 serde.workspace = true
-thiserror.workspace = true
+thin-rust-error.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+thin-rust-hex.workspace = true
 
 [lints]
 workspace = true

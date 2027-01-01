@@ -2,6 +2,7 @@
 
 //! Exact operator and cancellation contracts.
 
+use std::fmt;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -9,7 +10,6 @@ use std::sync::{
 
 use logit_loom_core::{Digest, TokenId};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use crate::{CountingSink, MAX_ROW_BYTES, MAX_TOKENS_PER_ROW, SinkFlow, TokenOutputSink};
 
@@ -246,13 +246,11 @@ impl CancellationToken {
 }
 
 /// Mechanical tokenizer failure.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenizationError {
     /// Cooperative cancellation reached a declared boundary.
-    #[error("tokenization cancelled")]
     Cancelled,
     /// Input or output violated a public bound.
-    #[error("{field} exceeds its bound {limit}")]
     Bound {
         /// Stable field name.
         field: &'static str,
@@ -260,14 +258,38 @@ pub enum TokenizationError {
         limit: usize,
     },
     /// Input bytes or operator output were malformed.
-    #[error("invalid tokenization data: {0}")]
     Invalid(String),
     /// Deterministic identity encoding failed.
-    #[error("unable to derive tokenization identity: {0}")]
     Identity(String),
     /// Backend-specific exact tokenizer failure.
-    #[error("tokenizer operator failed: {0}")]
     Operator(String),
+}
+
+impl fmt::Display for TokenizationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cancelled => formatter.write_str("tokenization cancelled"),
+            Self::Bound { field, limit } => write!(formatter, "{field} exceeds its bound {limit}"),
+            Self::Invalid(reason) => write!(formatter, "invalid tokenization data: {reason}"),
+            Self::Identity(reason) => write!(
+                formatter,
+                "unable to derive tokenization identity: {reason}"
+            ),
+            Self::Operator(reason) => write!(formatter, "tokenizer operator failed: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for TokenizationError {}
+
+impl thin_rust_error::StructuredError for TokenizationError {
+    thin_rust_error::error_visit! {
+        Cancelled => "cancelled" {},
+        Bound { field, limit } => "bound" { "field" => Code(field), "limit" => Unsigned(*limit as u128) },
+        Invalid(reason) => "invalid" { "reason" => Message(reason) },
+        Identity(reason) => "identity" { "reason" => Message(reason) },
+        Operator(reason) => "operator" { "reason" => Message(reason) },
+    }
 }
 
 /// Exact backend operator invoked by bounded bulk mechanics.

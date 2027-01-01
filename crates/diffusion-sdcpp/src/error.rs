@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::path::PathBuf;
-
-use thiserror::Error;
+use std::{fmt, path::PathBuf};
 
 /// Result returned by the stable-diffusion.cpp adapter.
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Safe adapter failure.
-#[derive(Debug, Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
     /// A public input violated a documented bound or invariant.
-    #[error("invalid stable-diffusion.cpp input: {0}")]
     Invalid(String),
     /// The dynamic library could not be opened or resolved.
-    #[error("failed to load stable-diffusion.cpp companion {path}: {message}")]
     Library {
         /// Caller-selected library path.
         path: PathBuf,
@@ -23,19 +19,14 @@ pub enum Error {
         message: String,
     },
     /// The companion ABI or upstream revision differs.
-    #[error("incompatible stable-diffusion.cpp companion: {0}")]
     Incompatible(String),
     /// A model catalog or artifact check failed.
-    #[error(transparent)]
-    Catalog(#[from] logit_loom_models::CatalogError),
+    Catalog(logit_loom_models::CatalogError),
     /// A local model artifact check failed.
-    #[error(transparent)]
-    Artifact(#[from] logit_loom_models::ArtifactError),
+    Artifact(logit_loom_models::ArtifactError),
     /// A backend-neutral diffusion contract failed.
-    #[error(transparent)]
-    Diffusion(#[from] logit_loom_diffusion::Error),
+    Diffusion(logit_loom_diffusion::Error),
     /// File inspection or hashing failed.
-    #[error("failed to inspect {path}: {source}")]
     Io {
         /// Caller-selected path.
         path: PathBuf,
@@ -43,20 +34,15 @@ pub enum Error {
         source: std::io::Error,
     },
     /// Native context construction or generation failed.
-    #[error("stable-diffusion.cpp native failure: {0}")]
     Native(String),
     /// Cooperative cancellation reached the documented post-step boundary.
-    #[error("stable-diffusion.cpp execution cancelled")]
     Cancelled,
     /// Native state or cleanup is uncertain and this session cannot be reused.
-    #[error("stable-diffusion.cpp session is poisoned: {0}")]
     Poisoned(String),
     /// A contained step-program callback failed.
-    #[error("diffusion step program failed: {0}")]
     Callback(String),
     /// The host allocator refused a request sized by a native or caller-declared
     /// length. No size is capped by this crate; the allocator is the authority.
-    #[error("the host allocator refused {bytes} bytes for {what}")]
     Allocation {
         /// What was being allocated.
         what: &'static str,
@@ -64,8 +50,86 @@ pub enum Error {
         bytes: u64,
     },
     /// A caller-owned image sink rejected or failed to retain output bytes.
-    #[error("diffusion image output failed: {0}")]
     Output(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(reason) => {
+                write!(formatter, "invalid stable-diffusion.cpp input: {reason}")
+            }
+            Self::Library { path, message } => write!(
+                formatter,
+                "failed to load stable-diffusion.cpp companion {}: {message}",
+                path.display()
+            ),
+            Self::Incompatible(reason) => write!(
+                formatter,
+                "incompatible stable-diffusion.cpp companion: {reason}"
+            ),
+            Self::Catalog(cause) => cause.fmt(formatter),
+            Self::Artifact(cause) => cause.fmt(formatter),
+            Self::Diffusion(cause) => cause.fmt(formatter),
+            Self::Io { path, source } => {
+                write!(formatter, "failed to inspect {}: {source}", path.display())
+            }
+            Self::Native(reason) => {
+                write!(formatter, "stable-diffusion.cpp native failure: {reason}")
+            }
+            Self::Cancelled => formatter.write_str("stable-diffusion.cpp execution cancelled"),
+            Self::Poisoned(reason) => write!(
+                formatter,
+                "stable-diffusion.cpp session is poisoned: {reason}"
+            ),
+            Self::Callback(reason) => write!(formatter, "diffusion step program failed: {reason}"),
+            Self::Allocation { what, bytes } => write!(
+                formatter,
+                "the host allocator refused {bytes} bytes for {what}"
+            ),
+            Self::Output(reason) => write!(formatter, "diffusion image output failed: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Catalog(cause) => cause.source(),
+            Self::Artifact(cause) => cause.source(),
+            Self::Diffusion(cause) => cause.source(),
+            Self::Io { source, .. } => Some(source),
+            Self::Invalid(_)
+            | Self::Library { .. }
+            | Self::Incompatible(_)
+            | Self::Native(_)
+            | Self::Cancelled
+            | Self::Poisoned(_)
+            | Self::Callback(_)
+            | Self::Allocation { .. }
+            | Self::Output(_) => None,
+        }
+    }
+}
+
+thin_rust_error::variant_from!(Error { Catalog(logit_loom_models::CatalogError), Artifact(logit_loom_models::ArtifactError), Diffusion(logit_loom_diffusion::Error) });
+
+impl thin_rust_error::StructuredError for Error {
+    thin_rust_error::error_visit! {
+        Invalid(reason) => "invalid" { "reason" => Message(reason) },
+        Library { path, message } => "library" { "path" => Bytes(path.as_os_str().as_encoded_bytes()), "message" => Message(message) },
+        Incompatible(reason) => "incompatible" { "reason" => Message(reason) },
+        Catalog(cause) => "catalog" { "cause" => Cause(cause) },
+        Artifact(cause) => "artifact" { "cause" => Cause(cause) },
+        Diffusion(cause) => "diffusion" { "cause" => Cause(cause) },
+        Io { path, source } => "io" { "path" => Bytes(path.as_os_str().as_encoded_bytes()), "cause" => Cause(source) },
+        Native(reason) => "native" { "reason" => Message(reason) },
+        Cancelled => "cancelled" {},
+        Poisoned(reason) => "poisoned" { "reason" => Message(reason) },
+        Callback(reason) => "callback" { "reason" => Message(reason) },
+        Allocation { what, bytes } => "allocation" { "what" => Text(what), "bytes" => ByteCount(u128::from(*bytes)) },
+        Output(reason) => "output" { "reason" => Message(reason) },
+    }
 }
 
 impl logit_loom_executor::ClassifiedExecutionError for Error {

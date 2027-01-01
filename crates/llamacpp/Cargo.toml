@@ -32,11 +32,14 @@ vulkan = ["llama-cpp-4/vulkan"]
 webgpu = ["llama-cpp-4/webgpu"]
 
 [dependencies]
-blake3.workspace = true
 llama-cpp-4.workspace = true
 llama-cpp-sys-4.workspace = true
 logit-loom.workspace = true
-thiserror.workspace = true
+thin-rust-blake3.workspace = true
+thin-rust-error.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

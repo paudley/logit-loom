@@ -14,12 +14,10 @@ mod acceptance;
 mod acquire;
 
 use std::{
-    env, fs,
+    env, fmt, fs,
     path::{Component, Path, PathBuf},
     process::ExitCode,
 };
-
-use thiserror::Error;
 
 use crate::acquire::{AcquireError, fetch_profile, verify_profile};
 use logit_loom_models::{
@@ -38,21 +36,44 @@ const MAX_ACCEPTANCE_SCHEMA_BYTES: usize = 1024 * 1024;
 const ACCEPTANCE_SCHEMA_VERSION: u64 = 1;
 const ACCEPTANCE_IDENTITY_DOMAIN: &str = "logit-loom-model-acceptance-report-v1";
 
-#[derive(Debug, Error)]
+#[derive(Debug)]
 enum Error {
-    #[error("{0}\n\n{USAGE}")]
     Usage(String),
-    #[error(transparent)]
-    Catalog(#[from] CatalogError),
-    #[error(transparent)]
-    Acquire(#[from] AcquireError),
-    #[error(transparent)]
-    Artifact(#[from] ArtifactError),
-    #[error(transparent)]
-    AcquisitionReport(#[from] AcquisitionReportError),
-    #[error("invalid retained acceptance report: {0}")]
+    Catalog(CatalogError),
+    Acquire(AcquireError),
+    Artifact(ArtifactError),
+    AcquisitionReport(AcquisitionReportError),
     AcceptanceReport(String),
 }
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Usage(reason) => write!(formatter, "{reason}\n\n{USAGE}"),
+            Self::Catalog(cause) => cause.fmt(formatter),
+            Self::Acquire(cause) => cause.fmt(formatter),
+            Self::Artifact(cause) => cause.fmt(formatter),
+            Self::AcquisitionReport(cause) => cause.fmt(formatter),
+            Self::AcceptanceReport(reason) => {
+                write!(formatter, "invalid retained acceptance report: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Catalog(cause) => cause.source(),
+            Self::Acquire(cause) => cause.source(),
+            Self::Artifact(cause) => cause.source(),
+            Self::AcquisitionReport(cause) => cause.source(),
+            Self::Usage(_) | Self::AcceptanceReport(_) => None,
+        }
+    }
+}
+
+thin_rust_error::variant_from!(Error { Catalog(CatalogError), Acquire(AcquireError), Artifact(ArtifactError), AcquisitionReport(AcquisitionReportError) });
 
 fn main() -> ExitCode {
     match run(env::args().skip(1)) {
@@ -412,9 +433,126 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::{
+        error::Error as StdError,
+        io,
+        path::{Path, PathBuf},
+    };
 
-    use super::{format_bytes, parse_fetch_options};
+    use logit_loom_models::{AcquisitionReportError, ArtifactError, CatalogError};
+
+    use super::{AcquireError, Error, format_bytes, parse_fetch_options};
+
+    fn shows(error: &dyn StdError, message: &str, source: Option<&str>) {
+        assert_eq!(error.to_string(), message);
+        assert_eq!(
+            error.source().map(ToString::to_string).as_deref(),
+            source,
+            "source of {message}"
+        );
+    }
+
+    #[test]
+    fn command_errors_keep_their_text_and_source() {
+        shows(
+            &Error::Usage("missing command".to_owned()),
+            &format!("missing command\n\n{}", super::USAGE),
+            None,
+        );
+        shows(
+            &Error::AcceptanceReport("digest".to_owned()),
+            "invalid retained acceptance report: digest",
+            None,
+        );
+        shows(
+            &Error::from(CatalogError::Invalid("slug".to_owned())),
+            "invalid model catalog: slug",
+            None,
+        );
+        shows(
+            &Error::from(AcquisitionReportError::Invalid("slug".to_owned())),
+            "invalid model acquisition report: slug",
+            None,
+        );
+        shows(
+            &Error::from(ArtifactError::Read {
+                path: PathBuf::from("m"),
+                source: io::Error::other("gone"),
+            }),
+            "failed to read artifact m: gone",
+            Some("gone"),
+        );
+        shows(
+            &Error::from(AcquireError::Read {
+                path: PathBuf::from("m"),
+                source: io::Error::other("gone"),
+            }),
+            "failed to read artifact m: gone",
+            Some("gone"),
+        );
+    }
+
+    #[test]
+    fn acquisition_errors_keep_their_text_and_source() {
+        let path = || PathBuf::from("m");
+        let gone = || io::Error::other("gone");
+        for (error, message, source) in [
+            (
+                AcquireError::CreateDirectory {
+                    path: path(),
+                    source: gone(),
+                },
+                "failed to create model directory m: gone",
+                Some("gone"),
+            ),
+            (
+                AcquireError::Invoke(gone()),
+                "failed to invoke the `hf` CLI: gone",
+                None,
+            ),
+            (
+                AcquireError::Download {
+                    repository: "r".to_owned(),
+                    status: "2".to_owned(),
+                },
+                "`hf` failed while downloading r with status 2",
+                None,
+            ),
+            (
+                AcquireError::Missing(path()),
+                "expected artifact is missing: m",
+                None,
+            ),
+            (
+                AcquireError::Metadata {
+                    path: path(),
+                    source: gone(),
+                },
+                "failed to inspect artifact m: gone",
+                Some("gone"),
+            ),
+            (
+                AcquireError::Size {
+                    path: path(),
+                    actual: 1,
+                    expected: 2,
+                },
+                "artifact m has 1 bytes; expected 2",
+                None,
+            ),
+            (
+                AcquireError::Digest {
+                    path: path(),
+                    actual: "aa".to_owned(),
+                    expected: "bb".to_owned(),
+                },
+                "artifact m has SHA-256 aa; expected bb",
+                None,
+            ),
+        ] {
+            shows(&error, message, source);
+        }
+    }
 
     #[test]
     fn fetch_dry_run_options_are_explicit() {

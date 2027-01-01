@@ -17,10 +17,11 @@ keywords = ["llm", "logits", "tokens", "inference", "steering"]
 categories = ["algorithms", "api-bindings"]
 
 [dependencies]
-blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
+thin-rust-blake3.workspace = true
+thin-rust-error.workspace = true
+thin-rust-hex.workspace = true
 
 [lints]
 workspace = true

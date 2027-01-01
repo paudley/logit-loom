@@ -69,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         metadata,
         admission: admission.into(),
         generation_plan,
-        stop_bytes_hex: support::encode_hex(&stop),
+        stop_bytes_hex: thin_rust_hex::encode(&stop),
         stop_selected,
         output_ends_with_stop,
         generation: generation.try_into()?,
@@ -87,22 +87,7 @@ fn decode_hex(input: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         .into());
     }
 
-    let mut decoded = Vec::with_capacity(input.len() / 2);
-    for pair in input.as_bytes().as_chunks::<2>().0 {
-        let high = hex_nibble(pair[0]).ok_or("STOP_HEX contains a non-hexadecimal byte")?;
-        let low = hex_nibble(pair[1]).ok_or("STOP_HEX contains a non-hexadecimal byte")?;
-        decoded.push((high << 4) | low);
-    }
-    Ok(decoded)
-}
-
-const fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
+    thin_rust_hex::decode(input).map_err(|error| format!("STOP_HEX: {error}").into())
 }
 
 #[cfg(test)]

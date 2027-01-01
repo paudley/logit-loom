@@ -117,7 +117,9 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let receipt = Qualification {
         schema: "logit-loom-qwen-ranked-bpe-qualification-v2",
         tokenizer_json_bytes: u64::try_from(tokenizer_json.len())?,
-        tokenizer_json_blake3: blake3::hash(&tokenizer_json).to_hex().to_string(),
+        tokenizer_json_blake3: thin_rust_hex::encode(
+            thin_rust_blake3::hash(&tokenizer_json).as_bytes(),
+        ),
         pretokenizer: ranked.pretokenizer(),
         document_kind: ranked.document_kind(),
         qwen4_reference_segments_match: (ranked.document_kind() == QwenDocumentKind::Qwen4)
