@@ -7,14 +7,14 @@ mod acquisition;
 
 use std::{
     collections::HashSet,
+    fmt,
     fs::File,
     io::{self, Read as _},
     path::{Component, Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
-use thiserror::Error;
+use thin_rust_sha2::Sha256;
 
 pub use acquisition::{
     AcquisitionMethod, AcquisitionReport, AcquisitionReportError, AcquisitionStatus,
@@ -622,23 +622,38 @@ impl VerifiedArtifact {
 }
 
 /// Catalog parsing or invariant failure.
-#[derive(Debug, Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum CatalogError {
     /// JSON parsing failed.
-    #[error("failed to parse model catalog: {0}")]
     Parse(serde_json::Error),
     /// A bounded catalog invariant failed.
-    #[error("invalid model catalog: {0}")]
     Invalid(String),
 }
 
+impl fmt::Display for CatalogError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Parse(cause) => write!(formatter, "failed to parse model catalog: {cause}"),
+            Self::Invalid(reason) => write!(formatter, "invalid model catalog: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for CatalogError {}
+
+impl thin_rust_error::StructuredError for CatalogError {
+    thin_rust_error::error_visit! {
+        Parse(cause) => "parse" { "line" => Unsigned(cause.line() as u128), "column" => Unsigned(cause.column() as u128) },
+        Invalid(reason) => "invalid" { "reason" => Message(reason) },
+    }
+}
+
 /// Local artifact verification failure.
-#[derive(Debug, Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum ArtifactError {
     /// The profile does not declare the requested source and artifact.
-    #[error("profile {profile:?} has no artifact {source_id:?}/{path:?}")]
     Unknown {
         /// Profile ID.
         profile: String,
@@ -648,7 +663,6 @@ pub enum ArtifactError {
         path: String,
     },
     /// File metadata could not be read.
-    #[error("failed to inspect artifact {path}: {source}")]
     Metadata {
         /// Caller-local file path.
         path: PathBuf,
@@ -656,7 +670,6 @@ pub enum ArtifactError {
         source: io::Error,
     },
     /// File size differs from the catalog.
-    #[error("artifact {path} has {actual} bytes; expected {expected}")]
     Size {
         /// Caller-local file path.
         path: PathBuf,
@@ -666,7 +679,6 @@ pub enum ArtifactError {
         expected: u64,
     },
     /// File contents could not be read.
-    #[error("failed to read artifact {path}: {source}")]
     Read {
         /// Caller-local file path.
         path: PathBuf,
@@ -674,7 +686,6 @@ pub enum ArtifactError {
         source: io::Error,
     },
     /// File digest differs from the catalog.
-    #[error("artifact {path} has SHA-256 {actual}; expected {expected}")]
     Digest {
         /// Caller-local file path.
         path: PathBuf,
@@ -683,6 +694,61 @@ pub enum ArtifactError {
         /// Catalogued lowercase SHA-256.
         expected: String,
     },
+}
+
+impl fmt::Display for ArtifactError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unknown {
+                profile,
+                source_id,
+                path,
+            } => write!(
+                formatter,
+                "profile {profile:?} has no artifact {source_id:?}/{path:?}"
+            ),
+            Self::Metadata { path, source } => write!(
+                formatter,
+                "failed to inspect artifact {}: {source}",
+                path.display()
+            ),
+            Self::Size {
+                path,
+                actual,
+                expected,
+            } => write!(
+                formatter,
+                "artifact {} has {actual} bytes; expected {expected}",
+                path.display()
+            ),
+            Self::Read { path, source } => write!(
+                formatter,
+                "failed to read artifact {}: {source}",
+                path.display()
+            ),
+            Self::Digest {
+                path,
+                actual,
+                expected,
+            } => write!(
+                formatter,
+                "artifact {} has SHA-256 {actual}; expected {expected}",
+                path.display()
+            ),
+        }
+    }
+}
+
+thin_rust_error::error_sources!(ArtifactError, patterns Self::Metadata { source, .. } | Self::Read { source, .. } => source);
+
+impl thin_rust_error::StructuredError for ArtifactError {
+    thin_rust_error::error_visit! {
+        Unknown { profile, source_id, path } => "unknown" { "profile" => Identifier(profile), "source_id" => Identifier(source_id), "path" => Identifier(path) },
+        Metadata { path, source } => "metadata" { "path" => Bytes(path.as_os_str().as_encoded_bytes()), "cause" => Cause(source) },
+        Size { path, actual, expected } => "size" { "path" => Bytes(path.as_os_str().as_encoded_bytes()), "actual" => ByteCount(u128::from(*actual)), "expected" => ByteCount(u128::from(*expected)) },
+        Read { path, source } => "read" { "path" => Bytes(path.as_os_str().as_encoded_bytes()), "cause" => Cause(source) },
+        Digest { path, actual, expected } => "digest" { "path" => Bytes(path.as_os_str().as_encoded_bytes()), "actual" => Identifier(actual), "expected" => Identifier(expected) },
+    }
 }
 
 fn validate_profile(profile: &Profile) -> Result<(), CatalogError> {
@@ -901,24 +967,11 @@ fn sha256_file(path: &Path) -> Result<String, ArtifactError> {
         }
         hasher.update(&buffer[..count]);
     }
-    let digest = hasher.finalize();
-    Ok(encode_lower_hex(digest.as_ref()))
+    Ok(thin_rust_hex::encode(&hasher.finalize()))
 }
 
 fn sha256_bytes(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    encode_lower_hex(digest.as_ref())
-}
-
-fn encode_lower_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-
-    let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
-    for byte in bytes {
-        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
-    }
-    encoded
+    thin_rust_hex::encode(&Sha256::digest(bytes))
 }
 
 fn invalid<T>(message: String) -> Result<T, CatalogError> {

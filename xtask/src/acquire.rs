@@ -7,46 +7,102 @@
 
 use std::{
     ffi::{OsStr, OsString},
+    fmt,
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
     process::Command,
 };
 
-use sha2::{Digest as _, Sha256};
-use thiserror::Error;
+use thin_rust_sha2::Sha256;
 
 use logit_loom_models::{Profile, Source};
 
 const HASH_BUFFER_BYTES: usize = 1024 * 1024;
 
-#[derive(Debug, Error)]
+#[derive(Debug)]
 pub(crate) enum AcquireError {
-    #[error("failed to create model directory {path}: {source}")]
-    CreateDirectory { path: PathBuf, source: io::Error },
-    #[error("failed to invoke the `hf` CLI: {0}")]
+    CreateDirectory {
+        path: PathBuf,
+        source: io::Error,
+    },
     Invoke(io::Error),
-    #[error("`hf` failed while downloading {repository} with status {status}")]
-    Download { repository: String, status: String },
-    #[error("expected artifact is missing: {0}")]
+    Download {
+        repository: String,
+        status: String,
+    },
     Missing(PathBuf),
-    #[error("failed to inspect artifact {path}: {source}")]
-    Metadata { path: PathBuf, source: io::Error },
-    #[error("artifact {path} has {actual} bytes; expected {expected}")]
+    Metadata {
+        path: PathBuf,
+        source: io::Error,
+    },
     Size {
         path: PathBuf,
         actual: u64,
         expected: u64,
     },
-    #[error("failed to read artifact {path}: {source}")]
-    Read { path: PathBuf, source: io::Error },
-    #[error("artifact {path} has SHA-256 {actual}; expected {expected}")]
+    Read {
+        path: PathBuf,
+        source: io::Error,
+    },
     Digest {
         path: PathBuf,
         actual: String,
         expected: String,
     },
 }
+
+impl fmt::Display for AcquireError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CreateDirectory { path, source } => write!(
+                formatter,
+                "failed to create model directory {}: {source}",
+                path.display()
+            ),
+            Self::Invoke(cause) => write!(formatter, "failed to invoke the `hf` CLI: {cause}"),
+            Self::Download { repository, status } => write!(
+                formatter,
+                "`hf` failed while downloading {repository} with status {status}"
+            ),
+            Self::Missing(path) => write!(
+                formatter,
+                "expected artifact is missing: {}",
+                path.display()
+            ),
+            Self::Metadata { path, source } => write!(
+                formatter,
+                "failed to inspect artifact {}: {source}",
+                path.display()
+            ),
+            Self::Size {
+                path,
+                actual,
+                expected,
+            } => write!(
+                formatter,
+                "artifact {} has {actual} bytes; expected {expected}",
+                path.display()
+            ),
+            Self::Read { path, source } => write!(
+                formatter,
+                "failed to read artifact {}: {source}",
+                path.display()
+            ),
+            Self::Digest {
+                path,
+                actual,
+                expected,
+            } => write!(
+                formatter,
+                "artifact {} has SHA-256 {actual}; expected {expected}",
+                path.display()
+            ),
+        }
+    }
+}
+
+thin_rust_error::error_sources!(AcquireError, patterns Self::CreateDirectory { source, .. } | Self::Metadata { source, .. } | Self::Read { source, .. } => source);
 
 pub(crate) fn fetch_profile(
     profile: &Profile,
@@ -156,19 +212,7 @@ fn sha256_file(path: &Path) -> Result<String, AcquireError> {
         }
         hasher.update(&buffer[..count]);
     }
-    let digest = hasher.finalize();
-    Ok(encode_lower_hex(digest.as_ref()))
-}
-
-fn encode_lower_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-
-    let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
-    for byte in bytes {
-        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
-    }
-    encoded
+    Ok(thin_rust_hex::encode(&hasher.finalize()))
 }
 
 fn display_command(args: &[OsString]) -> String {
@@ -197,12 +241,7 @@ mod tests {
 
     use logit_loom_models::Catalog;
 
-    use super::{encode_lower_hex, hf_download_args};
-
-    #[test]
-    fn digest_bytes_encode_as_exact_lowercase_hex() {
-        assert_eq!(encode_lower_hex(&[0x00, 0xab, 0xff]), "00abff");
-    }
+    use super::hf_download_args;
 
     #[test]
     fn download_command_uses_exact_files_and_revision_without_a_token() {

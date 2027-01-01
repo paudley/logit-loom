@@ -12,9 +12,13 @@ include breaking API changes.
 
 - Each crate with serialized contracts holds a test of their recorded JSON
   bytes. A change of these bytes changes the digests that hash them.
+- Public error types implement `StructuredError` from `thin-rust-error`, which
+  reports a stable code and typed fields without a rendered message.
 
 ### Changed
 
+- Hashes, hexadecimal text and errors come from the thin-rust crates. Digests,
+  error messages, source chains and `From` conversions stay the same.
 - Public types of the `logit-loom`, `logit-loom-llamacpp`,
   `logit-loom-runtime` and `logit-loom-tokenizer` crates implement `Debug`.
   The output omits prompts, callbacks and cache keys.

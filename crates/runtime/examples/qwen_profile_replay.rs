@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     )?;
     let metadata = RunMetadata::capture(&loom);
-    let input_bytes_hex = support::encode_hex(prompt.as_bytes());
+    let input_bytes_hex = thin_rust_hex::encode(prompt.as_bytes());
     let mut session = loom.session()?;
     let admission = session.replace_text(&prompt, Tokenization { add_bos: true })?;
     let checkpoint = session.capture_state()?;

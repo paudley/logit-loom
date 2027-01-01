@@ -2698,7 +2698,7 @@ impl<R: ResidentArtifactPathResolver> SdcppResidentProgram<'_, R> {
                 "resident value hashing did not observe its exact descriptor length".to_owned(),
             ));
         }
-        Digest::from_str(state.hasher.finalize().to_hex().as_ref())
+        Digest::from_str(&thin_rust_hex::encode(state.hasher.finalize().as_bytes()))
             .map_err(logit_loom_diffusion::Error::from)
             .map_err(Into::into)
     }
@@ -3628,7 +3628,7 @@ fn host_measurement(value: u16) -> ImageProgramValueMeasurementV1 {
 }
 
 struct NativeHashState {
-    hasher: blake3::Hasher,
+    hasher: thin_rust_blake3::Hasher,
     expected: u64,
     seen: u64,
     failed: bool,
@@ -3637,7 +3637,7 @@ struct NativeHashState {
 impl NativeHashState {
     fn new(expected: u64) -> Result<Self> {
         let domain = b"image-program-value-content-v1";
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = thin_rust_blake3::Hasher::new();
         hasher.update(b"logit-loom\0");
         hasher.update(
             &u64::try_from(domain.len())
@@ -3782,7 +3782,8 @@ mod tests {
             )
         };
         assert_eq!(result, ffi::CALLBACK_CONTINUE);
-        let actual = Digest::from_str(state.hasher.finalize().to_hex().as_ref()).unwrap();
+        let actual =
+            Digest::from_str(&thin_rust_hex::encode(state.hasher.finalize().as_bytes())).unwrap();
         assert_eq!(
             actual,
             logit_loom_diffusion::image_program_value_content(bytes)

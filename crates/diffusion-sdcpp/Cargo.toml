@@ -17,15 +17,16 @@ keywords = ["diffusion", "inference", "image", "ffi", "experiment"]
 categories = ["api-bindings", "science"]
 
 [dependencies]
-blake3.workspace = true
 libloading.workspace = true
 logit-loom-diffusion.workspace = true
 logit-loom-executor.workspace = true
 logit-loom-models.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
-thiserror.workspace = true
+thin-rust-blake3.workspace = true
+thin-rust-error.workspace = true
+thin-rust-hex.workspace = true
+thin-rust-sha2.workspace = true
 
 [dev-dependencies]
 logit-loom-core.workspace = true

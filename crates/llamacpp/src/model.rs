@@ -532,7 +532,7 @@ pub(crate) fn digest_file(path: &Path, domain: &str) -> Result<Digest, Error> {
 }
 
 fn digest_reader(reader: &mut impl Read, domain: &str) -> Result<Digest, Error> {
-    let mut hasher = blake3::Hasher::new();
+    let mut hasher = thin_rust_blake3::Hasher::new();
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
         let read = reader.read(&mut buffer)?;
@@ -732,7 +732,7 @@ mod tests {
     fn preverified_artifact_preserves_model_identity() {
         let bytes = b"same immutable model bytes";
         let streamed = digest_reader(&mut Cursor::new(bytes), MODEL_ARTIFACT_DOMAIN).unwrap();
-        let raw = *blake3::hash(bytes).as_bytes();
+        let raw = *thin_rust_blake3::hash(bytes).as_bytes();
         let preverified = PreverifiedModelArtifact::new(raw, u64::try_from(bytes.len()).unwrap());
         assert_eq!(preverified.artifact_digest(), streamed);
         assert_eq!(preverified.byte_length(), bytes.len() as u64);

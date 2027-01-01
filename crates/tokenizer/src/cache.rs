@@ -361,9 +361,9 @@ impl SpanCache {
                 limit: u32::MAX as usize,
             })?;
         Ok(CacheKey {
-            identity: *blake3::hash(identity.as_str().as_bytes()).as_bytes(),
-            policy: *blake3::hash(policy.as_str().as_bytes()).as_bytes(),
-            source_digest: *blake3::keyed_hash(&self.secret, source).as_bytes(),
+            identity: *thin_rust_blake3::hash(identity.as_str().as_bytes()).as_bytes(),
+            policy: *thin_rust_blake3::hash(policy.as_str().as_bytes()).as_bytes(),
+            source_digest: *thin_rust_blake3::keyed_hash(&self.secret, source).as_bytes(),
             source_length,
             has_offsets: offsets,
         })

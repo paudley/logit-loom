@@ -1207,12 +1207,12 @@ pub(crate) unsafe extern "C" fn krea_event_callback(
 }
 
 struct StreamDigest {
-    hasher: blake3::Hasher,
+    hasher: thin_rust_blake3::Hasher,
 }
 
 impl StreamDigest {
     fn new(domain: &str) -> Self {
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = thin_rust_blake3::Hasher::new();
         hasher.update(b"logit-loom-krea-stream\0");
         hasher.update(
             &u64::try_from(domain.len())
@@ -1241,7 +1241,7 @@ impl StreamDigest {
         reason = "the hasher always prints the form that the digest parser accepts"
     )]
     fn digest(&self) -> Digest {
-        Digest::from_str(self.hasher.clone().finalize().to_hex().as_str())
+        Digest::from_str(&thin_rust_hex::encode(self.hasher.finalize().as_bytes()))
             .expect("INVARIANT: BLAKE3 emits one canonical lowercase digest")
     }
 }

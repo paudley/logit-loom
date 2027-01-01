@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::HashSet;
+use std::{collections::HashSet, fmt};
 
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use crate::{ArtifactReceipt, Catalog};
 
@@ -242,15 +241,36 @@ pub enum PendingReason {
 }
 
 /// Acquisition-report parsing or invariant failure.
-#[derive(Debug, Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum AcquisitionReportError {
     /// JSON parsing failed.
-    #[error("failed to parse model acquisition report: {0}")]
     Parse(serde_json::Error),
     /// A bounded report invariant failed.
-    #[error("invalid model acquisition report: {0}")]
     Invalid(String),
+}
+
+impl fmt::Display for AcquisitionReportError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Parse(cause) => write!(
+                formatter,
+                "failed to parse model acquisition report: {cause}"
+            ),
+            Self::Invalid(reason) => {
+                write!(formatter, "invalid model acquisition report: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for AcquisitionReportError {}
+
+impl thin_rust_error::StructuredError for AcquisitionReportError {
+    thin_rust_error::error_visit! {
+        Parse(cause) => "parse" { "line" => Unsigned(cause.line() as u128), "column" => Unsigned(cause.column() as u128) },
+        Invalid(reason) => "invalid" { "reason" => Message(reason) },
+    }
 }
 
 fn validate_profile(

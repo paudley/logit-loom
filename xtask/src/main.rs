@@ -14,12 +14,10 @@ mod acceptance;
 mod acquire;
 
 use std::{
-    env, fs,
+    env, fmt, fs,
     path::{Component, Path, PathBuf},
     process::ExitCode,
 };
-
-use thiserror::Error;
 
 use crate::acquire::{AcquireError, fetch_profile, verify_profile};
 use logit_loom_models::{
@@ -38,21 +36,44 @@ const MAX_ACCEPTANCE_SCHEMA_BYTES: usize = 1024 * 1024;
 const ACCEPTANCE_SCHEMA_VERSION: u64 = 1;
 const ACCEPTANCE_IDENTITY_DOMAIN: &str = "logit-loom-model-acceptance-report-v1";
 
-#[derive(Debug, Error)]
+#[derive(Debug)]
 enum Error {
-    #[error("{0}\n\n{USAGE}")]
     Usage(String),
-    #[error(transparent)]
-    Catalog(#[from] CatalogError),
-    #[error(transparent)]
-    Acquire(#[from] AcquireError),
-    #[error(transparent)]
-    Artifact(#[from] ArtifactError),
-    #[error(transparent)]
-    AcquisitionReport(#[from] AcquisitionReportError),
-    #[error("invalid retained acceptance report: {0}")]
+    Catalog(CatalogError),
+    Acquire(AcquireError),
+    Artifact(ArtifactError),
+    AcquisitionReport(AcquisitionReportError),
     AcceptanceReport(String),
 }
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Usage(reason) => write!(formatter, "{reason}\n\n{USAGE}"),
+            Self::Catalog(cause) => cause.fmt(formatter),
+            Self::Acquire(cause) => cause.fmt(formatter),
+            Self::Artifact(cause) => cause.fmt(formatter),
+            Self::AcquisitionReport(cause) => cause.fmt(formatter),
+            Self::AcceptanceReport(reason) => {
+                write!(formatter, "invalid retained acceptance report: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Catalog(cause) => cause.source(),
+            Self::Acquire(cause) => cause.source(),
+            Self::Artifact(cause) => cause.source(),
+            Self::AcquisitionReport(cause) => cause.source(),
+            Self::Usage(_) | Self::AcceptanceReport(_) => None,
+        }
+    }
+}
+
+thin_rust_error::variant_from!(Error { Catalog(CatalogError), Acquire(AcquireError), Artifact(ArtifactError), AcquisitionReport(AcquisitionReportError) });
 
 fn main() -> ExitCode {
     match run(env::args().skip(1)) {

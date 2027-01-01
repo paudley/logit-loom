@@ -4,6 +4,7 @@
 
 use std::{
     any::Any,
+    fmt,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -13,7 +14,6 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 /// Maximum dedicated worker threads in one pool.
 pub const MAX_POOL_WORKERS: u32 = 256;
@@ -47,30 +47,50 @@ impl PoolConfig {
 }
 
 /// Content-free execution-pool failure.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PoolError {
     /// Worker or queue bounds were invalid.
-    #[error("dedicated pool configuration is outside public bounds")]
     InvalidConfig,
     /// The bounded queue had no free slot.
-    #[error("dedicated pool queue is full")]
     QueueFull,
     /// The pool was already closed.
-    #[error("dedicated pool is closed")]
     Closed,
     /// A worker thread could not be created.
-    #[error("dedicated pool worker creation failed")]
     ThreadSpawn,
     /// A submitted task unwound; its panic payload is not returned by this
     /// pool.
     ///
     /// Rust invokes the process panic hook before `catch_unwind`; hook policy
     /// remains caller-owned and this pool does not mutate it globally.
-    #[error("dedicated pool task panicked")]
     TaskPanicked,
     /// A worker ended unexpectedly before delivering its result.
-    #[error("dedicated pool worker ended before result delivery")]
     WorkerLost,
+}
+
+impl fmt::Display for PoolError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::InvalidConfig => "dedicated pool configuration is outside public bounds",
+            Self::QueueFull => "dedicated pool queue is full",
+            Self::Closed => "dedicated pool is closed",
+            Self::ThreadSpawn => "dedicated pool worker creation failed",
+            Self::TaskPanicked => "dedicated pool task panicked",
+            Self::WorkerLost => "dedicated pool worker ended before result delivery",
+        })
+    }
+}
+
+impl std::error::Error for PoolError {}
+
+impl thin_rust_error::StructuredError for PoolError {
+    thin_rust_error::error_visit! {
+        InvalidConfig => "invalid-config" {},
+        QueueFull => "queue-full" {},
+        Closed => "closed" {},
+        ThreadSpawn => "thread-spawn" {},
+        TaskPanicked => "task-panicked" {},
+        WorkerLost => "worker-lost" {},
+    }
 }
 
 /// Content-free accounting returned by explicit pool shutdown.
@@ -158,8 +178,8 @@ pub struct DedicatedPool {
     panicked: Arc<AtomicU64>,
 }
 
-impl std::fmt::Debug for DedicatedPool {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for DedicatedPool {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("DedicatedPool")
             .field("config", &self.config)

@@ -139,6 +139,20 @@ pub enum CallbackPhase {
     Prefill,
 }
 
+impl CallbackPhase {
+    /// Returns the name that the serialized form uses.
+    const fn code(self) -> &'static str {
+        match self {
+            Self::Reset => "reset",
+            Self::Apply => "apply",
+            Self::Accept => "accept",
+            Self::Poll => "poll",
+            Self::Observe => "observe",
+            Self::Prefill => "prefill",
+        }
+    }
+}
+
 /// Complete error or panic isolated at a callback boundary.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallbackFailure {
@@ -148,6 +162,16 @@ pub struct CallbackFailure {
     pub panicked: bool,
     /// Complete human-readable detail.
     pub message: String,
+}
+
+impl thin_rust_error::StructuredError for CallbackFailure {
+    thin_rust_error::error_visit! {
+        @record self { phase, panicked, message } => "callback-failure" {
+            "phase" => Code(self.phase.code()),
+            "panicked" => Boolean(self.panicked),
+            "message" => Message(&self.message),
+        }
+    }
 }
 
 impl CallbackFailure {
@@ -299,6 +323,21 @@ impl PipelineReceipt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_structured_phase_has_its_serialized_name() {
+        for phase in [
+            CallbackPhase::Reset,
+            CallbackPhase::Apply,
+            CallbackPhase::Accept,
+            CallbackPhase::Poll,
+            CallbackPhase::Observe,
+            CallbackPhase::Prefill,
+        ] {
+            let name = serde_json::to_string(&phase).unwrap();
+            assert_eq!(name, format!("\"{}\"", phase.code()));
+        }
+    }
 
     #[test]
     fn callback_messages_are_retained_complete() {

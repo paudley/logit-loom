@@ -1313,7 +1313,7 @@ impl Intervention for InstalledChannelBias {
 
 pub(crate) struct ObservationAccumulator {
     request: ObservationRequest,
-    hasher: blake3::Hasher,
+    hasher: thin_rust_blake3::Hasher,
     observations: u32,
 }
 
@@ -1329,7 +1329,7 @@ impl ObservationAccumulator {
         }
         let identity = Digest::of_serializable("sdcpp-observation-request-v1", &request)
             .map_err(logit_loom_diffusion::Error::from)?;
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = thin_rust_blake3::Hasher::new();
         hasher.update(b"logit-loom\0sdcpp-plan-observation-v1\0");
         hasher.update(identity.as_str().as_bytes());
         Ok(Self {

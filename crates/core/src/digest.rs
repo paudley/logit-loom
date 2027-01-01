@@ -19,7 +19,7 @@ impl Digest {
     /// Hashes bytes under an explicit domain separator.
     #[must_use]
     pub fn of_bytes(domain: &str, bytes: &[u8]) -> Self {
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = thin_rust_blake3::RecordHasher::new();
         hasher.update(b"logit-loom\0");
         hasher.update(
             &u64::try_from(domain.len())
@@ -29,7 +29,7 @@ impl Digest {
         hasher.update(domain.as_bytes());
         hasher.update(&u64::try_from(bytes.len()).unwrap_or(u64::MAX).to_le_bytes());
         hasher.update(bytes);
-        Self(hasher.finalize().to_hex().to_string())
+        Self(thin_rust_hex::encode(hasher.finalize().as_bytes()))
     }
 
     /// Hashes a serializable contract using deterministic JSON bytes.

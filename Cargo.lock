@@ -47,12 +47,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arrayvec"
-version = "0.7.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
-
-[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -94,28 +88,6 @@ name = "bitflags"
 version = "2.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
-
-[[package]]
-name = "blake3"
-version = "1.8.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
-dependencies = [
- "arrayvec",
- "cc",
- "cfg-if",
- "constant_time_eq",
- "cpufeatures",
-]
-
-[[package]]
-name = "block-buffer"
-version = "0.12.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
-dependencies = [
- "hybrid-array",
-]
 
 [[package]]
 name = "bumpalo"
@@ -226,34 +198,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "const-oid"
-version = "0.10.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
-
-[[package]]
-name = "constant_time_eq"
-version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
-dependencies = [
- "rustversion",
-]
-
-[[package]]
 name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
-
-[[package]]
-name = "cpufeatures"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
-dependencies = [
- "libc",
-]
 
 [[package]]
 name = "crc32fast"
@@ -288,15 +236,6 @@ name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
-
-[[package]]
-name = "crypto-common"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
-dependencies = [
- "hybrid-array",
-]
 
 [[package]]
 name = "daachorse"
@@ -377,17 +316,6 @@ checksum = "ab63b0e2bf4d5928aff72e83a7dace85d7bba5fe12dcc3c5a572d78caffd3f3c"
 dependencies = [
  "derive_builder_core",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "digest"
-version = "0.11.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
-dependencies = [
- "block-buffer",
- "const-oid",
- "crypto-common",
 ]
 
 [[package]]
@@ -561,15 +489,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
-name = "hybrid-array"
-version = "0.4.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
-dependencies = [
- "typenum",
-]
-
-[[package]]
 name = "iana-time-zone"
 version = "0.1.65"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -717,40 +636,40 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "logit-loom"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "logit-loom-core",
  "serde_json",
- "thiserror",
+ "thin-rust-error",
  "wide",
 ]
 
 [[package]]
 name = "logit-loom-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "blake3",
  "serde",
  "serde_json",
- "thiserror",
+ "thin-rust-blake3",
+ "thin-rust-error",
+ "thin-rust-hex",
 ]
 
 [[package]]
 name = "logit-loom-diffusion"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "logit-loom-core",
  "logit-loom-executor",
  "serde",
  "serde_json",
- "thiserror",
+ "thin-rust-error",
 ]
 
 [[package]]
 name = "logit-loom-diffusion-sdcpp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "blake3",
  "libloading 0.9.1",
  "logit-loom-core",
  "logit-loom-diffusion",
@@ -758,13 +677,15 @@ dependencies = [
  "logit-loom-models",
  "serde",
  "serde_json",
- "sha2",
- "thiserror",
+ "thin-rust-blake3",
+ "thin-rust-error",
+ "thin-rust-hex",
+ "thin-rust-sha2",
 ]
 
 [[package]]
 name = "logit-loom-executor"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "logit-loom-core",
  "serde",
@@ -773,47 +694,50 @@ dependencies = [
 
 [[package]]
 name = "logit-loom-llamacpp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "blake3",
  "llama-cpp-4",
  "llama-cpp-sys-4",
  "logit-loom",
  "serde_json",
- "thiserror",
+ "thin-rust-blake3",
+ "thin-rust-error",
 ]
 
 [[package]]
 name = "logit-loom-models"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
- "sha2",
- "thiserror",
+ "thin-rust-error",
+ "thin-rust-hex",
+ "thin-rust-sha2",
 ]
 
 [[package]]
 name = "logit-loom-runtime"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "logit-loom",
  "logit-loom-llamacpp",
  "logit-loom-models",
  "serde",
  "serde_json",
- "thiserror",
+ "thin-rust-error",
+ "thin-rust-hex",
 ]
 
 [[package]]
 name = "logit-loom-tokenizer"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "blake3",
  "logit-loom-core",
  "serde",
  "serde_json",
- "thiserror",
+ "thin-rust-blake3",
+ "thin-rust-error",
+ "thin-rust-hex",
  "tokenizers",
  "wide",
 ]
@@ -825,8 +749,9 @@ dependencies = [
  "logit-loom-models",
  "serde",
  "serde_json",
- "sha2",
- "thiserror",
+ "thin-rust-error",
+ "thin-rust-hex",
+ "thin-rust-sha2",
 ]
 
 [[package]]
@@ -1250,17 +1175,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sha2"
-version = "0.11.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
-dependencies = [
- "cfg-if",
- "cpufeatures",
- "digest",
-]
-
-[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1355,6 +1269,46 @@ dependencies = [
  "filetime",
  "libc",
  "xattr",
+]
+
+[[package]]
+name = "thin-rust-blake3"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9717ddc0b49db72097345c361ad1557ba0a22d53c2b421b4be7bc78a8f40c3f8"
+dependencies = [
+ "thin-rust-error",
+ "thin-rust-hex",
+]
+
+[[package]]
+name = "thin-rust-block"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53284de325a0e1dfe7d17298a48ad0c171cf9ee1c137f0141c33295560abb60a"
+
+[[package]]
+name = "thin-rust-error"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5202f267c00506c2250442b572ff4aa48d661cd9cbaa6f43cc76943fcae09068"
+
+[[package]]
+name = "thin-rust-hex"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0095a2767cc2026406879d0b88a9a2e97bde6f1956491c0abaa99b8f30af755"
+dependencies = [
+ "thin-rust-error",
+]
+
+[[package]]
+name = "thin-rust-sha2"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "abca28ffb6e3ce170181cad34cbb9f5786247b0a58df9b85647d0e46bb2ef8c7"
+dependencies = [
+ "thin-rust-block",
 ]
 
 [[package]]
@@ -1477,12 +1431,6 @@ name = "tracing-core"
 version = "0.1.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
-
-[[package]]
-name = "typenum"
-version = "1.20.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "unicode-ident"

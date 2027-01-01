@@ -72,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     generation_index,
                     causal_position: token.position,
                     token: token.token,
-                    piece_hex: support::encode_hex(token.piece),
+                    piece_hex: thin_rust_hex::encode(token.piece),
                 });
                 Ok(ControlFlow::Continue)
             },

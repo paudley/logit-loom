@@ -25,7 +25,7 @@ use logit_loom_executor::{
 };
 use logit_loom_models::Catalog;
 use serde::Serialize;
-use sha2::{Digest as _, Sha256};
+use thin_rust_sha2::Sha256;
 
 use crate::{
     ADAPTER_CONTRACT_VERSION, AdvancedGenerationOutput, AdvancedGenerationReceipt,
@@ -1467,7 +1467,7 @@ pub(crate) struct CallbackState<'a> {
     resume_checkpoint: Option<&'a DiffusionCheckpoint>,
     resume_backend: Option<Digest>,
     resume_next_step: u32,
-    condition_hasher: blake3::Hasher,
+    condition_hasher: thin_rust_blake3::Hasher,
     condition_tensors: u32,
     condition_bytes: u64,
     plan: Option<DiffusionPlan>,
@@ -1530,7 +1530,7 @@ impl<'a> CallbackState<'a> {
         resume: Option<CallbackResume<'a>>,
         initial_step: u32,
     ) -> Result<Self> {
-        let mut condition_hasher = blake3::Hasher::new();
+        let mut condition_hasher = thin_rust_blake3::Hasher::new();
         condition_hasher.update(b"logit-loom\0sdcpp-conditioning-tensors-v1\0");
         hash_length_prefixed(&mut condition_hasher, request.prompt().as_bytes())?;
         condition_hasher.update(&request.width().to_le_bytes());
@@ -1659,7 +1659,7 @@ impl<'a> CallbackState<'a> {
         components: BTreeMap<String, Digest>,
         program: CallbackProgram<'a>,
     ) -> Result<Self> {
-        let mut condition_hasher = blake3::Hasher::new();
+        let mut condition_hasher = thin_rust_blake3::Hasher::new();
         condition_hasher.update(b"logit-loom\0sdcpp-conditioning-tensors-v1\0");
         hash_length_prefixed(&mut condition_hasher, request.prompt().as_bytes())?;
         condition_hasher.update(&request.width().to_le_bytes());
@@ -1796,7 +1796,7 @@ impl<'a> CallbackState<'a> {
         }
         let conditioning = Digest::of_bytes(
             "sdcpp-conditioning-tensors-v1",
-            self.condition_hasher.clone().finalize().as_bytes(),
+            self.condition_hasher.finalize().as_bytes(),
         );
         let rng = rng_identity(self.native_receipt, self.profile_receipt)?;
         let plan = DiffusionPlan::new(
@@ -2340,19 +2340,7 @@ fn sha256_file(path: &Path) -> Result<String> {
         }
         hasher.update(&buffer[..count]);
     }
-    let digest = hasher.finalize();
-    Ok(encode_lower_hex(digest.as_ref()))
-}
-
-fn encode_lower_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-
-    let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
-    for byte in bytes {
-        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
-    }
-    encoded
+    Ok(thin_rust_hex::encode(&hasher.finalize()))
 }
 
 unsafe fn bounded_native_label(pointer: *const i8) -> Result<String> {
@@ -2552,7 +2540,7 @@ fn write_image_to(
 }
 
 fn state_digest(state: &[f32]) -> Digest {
-    let mut hasher = blake3::Hasher::new();
+    let mut hasher = thin_rust_blake3::Hasher::new();
     hasher.update(b"logit-loom\0sdcpp-step-state-f32-le-v1\0");
     hasher.update(&u64::try_from(state.len()).unwrap_or(u64::MAX).to_le_bytes());
     for value in state {
@@ -2561,7 +2549,7 @@ fn state_digest(state: &[f32]) -> Digest {
     Digest::of_bytes("sdcpp-step-state-f32-le-v1", hasher.finalize().as_bytes())
 }
 
-fn hash_length_prefixed(hasher: &mut blake3::Hasher, bytes: &[u8]) -> Result<()> {
+fn hash_length_prefixed(hasher: &mut thin_rust_blake3::Hasher, bytes: &[u8]) -> Result<()> {
     hasher.update(
         &u64::try_from(bytes.len())
             .map_err(|_out_of_range| {
@@ -2634,11 +2622,6 @@ mod tests {
     #[test]
     fn new_runtime_epoch_is_a_valid_receipt_identity() {
         assert_ne!(INITIAL_SESSION_EPOCH, 0);
-    }
-
-    #[test]
-    fn digest_bytes_encode_as_exact_lowercase_hex() {
-        assert_eq!(encode_lower_hex(&[0x00, 0xab, 0xff]), "00abff");
     }
 
     #[test]
